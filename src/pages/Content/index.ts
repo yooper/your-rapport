@@ -10,13 +10,20 @@ import {
   ACTIVATE_AUTOMATION,
   ACTIVATE_CAPTURE,
   AUTOMATION_RUNNING,
-  BULK_AUTOMATION, PAGE_INFO,
+  BULK_AUTOMATION,
+  CAPTURE_VISIBLE_COMMENTS,
+  CAPTURE_VISIBLE_TAB,
+  PAGE_INFO,
   PAGE_INITIALIZED, STOPPED,
 } from '../../services/constants';
 import { getVisibleText } from './modules/visibleElements';
 import { IBulkAutomationRecord, PageInfo } from '../../types';
 import { debug } from '../../services/logger_services';
 import { autoScroller } from './modules/autoScroller';
+import {
+  captureVisibleSocialComments,
+  expandVisibleSocialComments,
+} from './modules/socialComments';
 
 
 export const pageUuid: string = crypto.randomUUID();
@@ -83,21 +90,60 @@ let isRunning = false;
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
   setAutomation(msg);
   setTab(msg);
-  const pageInfo = getPageInfo();
   switch(msg.cmd){
-    case PAGE_INFO:
+    case CAPTURE_VISIBLE_COMMENTS:
+      void (async () => {
+        try {
+          const expansion = await expandVisibleSocialComments(window.location.href);
+          const socialCommentCapture = captureVisibleSocialComments(
+            window.location.href,
+            expansion
+          );
+          if (!socialCommentCapture) {
+            sendResponse({
+              completed: false,
+              error: `No supported visible comments were found on this screen. Expanded ${expansion.expandedControlCount} control(s).`,
+            });
+            return;
+          }
+
+          const response = await chrome.runtime.sendMessage({
+            cmd: CAPTURE_VISIBLE_TAB,
+            pageInfo: { ...getPageInfo(), socialCommentCapture },
+          });
+          sendResponse({
+            ...response,
+            commentsCaptured: socialCommentCapture.comments.length,
+            platform: socialCommentCapture.platform,
+            expandedControlCount: expansion.expandedControlCount,
+            expansionLimitReached: expansion.expansionLimitReached,
+          });
+        } catch (error) {
+          sendResponse({
+            completed: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      })();
+      return true;
+    case PAGE_INFO: {
+      const pageInfo = getPageInfo();
       sendResponse({pageInfo});
       return true;
+    }
     case ACTIVATE_AUTOMATION:
-    case ACTIVATE_CAPTURE:
+    case ACTIVATE_CAPTURE: {
       autoScroller(msg);
-      sendResponse({isRunning: true, msg, pageInfo});
+      sendResponse({isRunning: true, msg, pageInfo: getPageInfo()});
       return true;
-    default:
-      sendResponse({isRunning: false, msg, pageInfo});
+    }
+    default: {
+      const defaultPageInfo = getPageInfo();
+      sendResponse({isRunning: false, msg, pageInfo: defaultPageInfo});
       autoScroller(msg)
-      debug('default', {msg, pageInfo: getPageInfo()})
+      debug('default', {msg, pageInfo: defaultPageInfo})
       break;
+    }
 
   }
 

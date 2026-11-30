@@ -1,4 +1,5 @@
 import type { CaseManagement as CaseManagementData } from '../../types';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 import { db } from '../db/dexieDb';
 
 export class CaseManagementRecord implements CaseManagementData {
@@ -19,21 +20,21 @@ export class CaseManagementRecord implements CaseManagementData {
   attributes?: Record<string, any>;
 
   constructor(values: Partial<CaseManagementData> = {}) {
-    this.id = values.id ?? crypto.randomUUID();
-    this.name = values.name ?? '';
-    this.note = values.note;
+    this.id = values.id ?? DEFAULT_CASE_MANAGEMENT_UUID;
+    this.name = values.name ?? 'Default';
+    this.note = values.note ?? 'Default case for saved captures';
     this.caseWorkerName = values.caseWorkerName;
-    this.caseNumber = values.caseNumber;
+    this.caseNumber = values.caseNumber ?? 'DEFAULT-001';
     this.createdBy = values.createdBy ?? 'local';
     this.createdOn = values.createdOn ?? new Date();
-    this.updatedBy = values.updatedBy;
-    this.updatedOn = values.updatedOn;
+    this.updatedBy = values.updatedBy ?? 'local';
+    this.updatedOn = values.updatedOn ?? this.createdOn;
     this.profileName = values.profileName;
     this.profileImage = values.profileImage;
     this.tags = values.tags ?? [];
     this.status = values.status ?? 'open';
     this.priority = values.priority ?? 'medium';
-    this.attributes = values.attributes;
+    this.attributes = values.attributes ?? {};
   }
 
   static async save(record: CaseManagementRecord): Promise<void> {

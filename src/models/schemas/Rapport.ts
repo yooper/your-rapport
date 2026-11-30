@@ -15,6 +15,7 @@ import { Configuration } from './Configuration';
 import BulkAutomationUrl from './BulkAutomationUrl';
 import { Selector } from './Selector';
 import { Tag } from './Tag';
+import type { SocialCommentCapture } from '../../types';
 
 /**
  * If you have a real Tab type from chrome, prefer that:
@@ -28,12 +29,14 @@ export interface PageInfo {
   title?: string | null;
   text?: string | null; // full-page text (deep save)
   visibleText?: string | null; // visible text (normal save)
+  socialCommentCapture?: SocialCommentCapture;
 }
 
 export type Relevance = "low" | "medium" | "high";
 
 export interface RapportAttributes {
   tab?: ChromeTabLike;
+  socialCommentCapture?: SocialCommentCapture;
   // you can extend this later with capture metadata, timing, etc.
   [k: string]: unknown;
 }
@@ -134,17 +137,29 @@ export class Rapport {
   ): Promise<Rapport> {
     const uuid = crypto.randomUUID();
     const createdOn = getUtcNow();
-    const hash = await sha256(screenshotBase64);
+    const hashInput = pageInfo.socialCommentCapture
+      ? `${screenshotBase64}${JSON.stringify(pageInfo.socialCommentCapture.comments)}`
+      : screenshotBase64;
+    const hash = await sha256(hashInput);
 
     const domain = Rapport.safeHostname(pageInfo.url);
 
+    const commentText = pageInfo.socialCommentCapture?.comments
+      .map((comment) => `${comment.authorName ?? ''} ${comment.text}`)
+      .join(' ') ?? '';
     const combinedText =
       `${(pageInfo.title ?? "").toLowerCase()} ` +
-      Rapport.getText(pageInfo, deepSave);
+      `${Rapport.getText(pageInfo, deepSave)} ${commentText}`.toLowerCase();
 
     const matchedSelectors = findAllMatches(combinedText, selectors, 1);
     const tags: Tag[] = []
     matchedSelectors.forEach((s => { tags.concat(s.tags)}));
+    if (pageInfo.socialCommentCapture) {
+      tags.push(
+        new Tag('social-comments'),
+        new Tag(`social-comments-${pageInfo.socialCommentCapture.platform}`)
+      );
+    }
 
     return new Rapport({
       uuid,
@@ -160,7 +175,12 @@ export class Rapport {
       createdBy: "TODO-CREATE", // Requires auth system
       updatedBy: "TODO-UPDATE", // Requires auth system
       length: screenshotBase64?.length ?? 0,
-      attributes: { tab },
+      attributes: {
+        tab,
+        ...(pageInfo.socialCommentCapture
+          ? { socialCommentCapture: pageInfo.socialCommentCapture }
+          : {}),
+      },
       selectors: matchedSelectors,
       tags: tags,
       caseManagementUuid: await Rapport.getActiveCaseManagementUuid(),

@@ -7,6 +7,7 @@ import { Rapport } from '../schemas/Rapport';
 import { ScheduledAutomation } from '../schemas/ScheduledAutomation';
 import BulkAutomationUrl from '../schemas/BulkAutomationUrl';
 import type { CaseManagement as CaseManagementData } from '../../types';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 
 const db = new Dexie('YourRapport') as Dexie & {
   selector: EntityTable<Selector, 'name'>;
@@ -48,11 +49,46 @@ db.version(6).stores({
 db.version(7).stores({
   rapport: '&uuid, updatedOn, domain, isImportant, caseManagementUuid',
   caseManagement: '&id, name, status, updatedOn'
-}).upgrade((transaction) =>
-  transaction.table('rapport')
-    .where('caseManagementUuid')
-    .equals('30583002-f730-4383-bf28-fdd8aadcf387')
-    .modify({ caseManagementUuid: null })
-);
+}).upgrade(async (transaction) => {
+  const now = new Date();
+  const caseManagementTable = transaction.table('caseManagement');
+  if (!(await caseManagementTable.get(DEFAULT_CASE_MANAGEMENT_UUID))) {
+    await caseManagementTable.put({
+      id: DEFAULT_CASE_MANAGEMENT_UUID,
+      name: 'Default',
+      note: 'Default case for saved captures',
+      caseNumber: 'DEFAULT-001',
+      createdBy: 'local',
+      createdOn: now,
+      updatedBy: 'local',
+      updatedOn: now,
+      tags: [],
+      status: 'open',
+      priority: 'medium',
+      attributes: {},
+    });
+  }
+});
+
+db.on('ready', async () => {
+  const defaultCase = await db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID);
+  if (!defaultCase) {
+    const now = new Date();
+    await db.caseManagement.put({
+      id: DEFAULT_CASE_MANAGEMENT_UUID,
+      name: 'Default',
+      note: 'Default case for saved captures',
+      caseNumber: 'DEFAULT-001',
+      createdBy: 'local',
+      createdOn: now,
+      updatedBy: 'local',
+      updatedOn: now,
+      tags: [],
+      status: 'open',
+      priority: 'medium',
+      attributes: {},
+    });
+  }
+});
 
 export { db };

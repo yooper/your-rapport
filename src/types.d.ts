@@ -293,6 +293,35 @@ export interface PageInfo {
   tab: number | null;
   automation: IBulkAutomationRecord | null,
   sequence: number
+  socialCommentCapture?: SocialCommentCapture;
+}
+
+export type SocialCommentPlatform =
+  | 'facebook'
+  | 'youtube'
+  | 'reddit'
+  | 'tiktok'
+  | 'x'
+  | 'instagram';
+
+export interface SocialCommentSnapshot {
+  id: string;
+  parentCommentId: string | null;
+  authorName: string | null;
+  authorUrl: string | null;
+  text: string;
+  timestamp: string | null;
+  reactions: number | null;
+  rawHtml: string;
+}
+
+export interface SocialCommentCapture {
+  platform: SocialCommentPlatform;
+  postUrl: string;
+  capturedAt: number;
+  expandedControlCount: number;
+  expansionLimitReached: boolean;
+  comments: SocialCommentSnapshot[];
 }
 
 export interface IBulkAutomationRecord {

@@ -4,6 +4,7 @@ import { DiscoveryPlugin } from './DiscoveryPlugin';
 import { db } from '../db/dexieDb';
 import { debug } from '../../services/logger_services';
 import { CronExpressionParser } from 'cron-parser';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 
 export class ScheduledAutomation {
   uuid: string;
@@ -48,7 +49,7 @@ export class ScheduledAutomation {
     this.crontab = '0 0 * * * *';
     this.discoveryPlugin = null;
     this.tags = [];
-    this.caseManagementUuid = "30583002-f730-4383-bf28-fdd8aadcf387"
+    this.caseManagementUuid = DEFAULT_CASE_MANAGEMENT_UUID
   }
 
   /**

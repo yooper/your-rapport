@@ -23,6 +23,7 @@ export type StorageKey =
  */
 export const UPDATED_ON = 'updatedOn' as const;
 export const UUID = 'uuid' as const;
+export const DEFAULT_CASE_MANAGEMENT_UUID = '30583002-f730-4383-bf28-fdd8aadcf387' as const;
 
 /**
  * State mapping
@@ -39,6 +40,7 @@ export const AUTO_COLLECT_RUNNING = 'autoCollectRunning' as const;
 export const AUTO_COLLECT_STARTING = 'autoCollectStarting' as const;
 export const AUTOMATION_RUNNING = 'automationRunning' as const;
 export const CAPTURE_VISIBLE_TAB = 'captureVisibleTab' as const;
+export const CAPTURE_VISIBLE_COMMENTS = 'captureVisibleComments' as const;
 export const ENQUEUE_BULK_AUTOMATION_URL = 'enqueueBulkAutomationUrl' as const;
 export const STOP_SCRIPT = 'stopScript' as const;
 
@@ -60,6 +62,7 @@ export type CommandName =
   | typeof AUTO_COLLECT_STARTING
   | typeof AUTOMATION_RUNNING
   | typeof CAPTURE_VISIBLE_TAB
+  | typeof CAPTURE_VISIBLE_COMMENTS
   | typeof ENQUEUE_BULK_AUTOMATION_URL
   | typeof STOP_SCRIPT
   | typeof PAGE_INITIALIZED

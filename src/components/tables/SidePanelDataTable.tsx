@@ -9,6 +9,7 @@ import MUIDataTable, {
 import {
   Alert,
   Autocomplete,
+  Button,
   FormControl,
   InputLabel,
   MenuItem,
@@ -25,6 +26,7 @@ import * as cheerio from 'cheerio';
 import { ExtractContext, IExtractedData, MetaTagRecord, PageInfo, PreExistingFilter, Selector } from '../../types';
 import IconButton from '@mui/material/IconButton';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import { DiscoveryPlugin } from '../../models/schemas/DiscoveryPlugin';
 import DiscoveryPluginDialog from '../dialogs/DiscoveryPluginDialog';
 import { getIntegratedPlugins } from '../../services/discovery_plugin_services';
@@ -32,6 +34,7 @@ import { UrlActionButtons } from '../../slidePanels/SlidePanelAction';
 import { findAllMatches } from '../../utilities/transformers';
 import { db } from "../../models/db/dexieDb";
 import { Configuration } from "../../models/schemas/Configuration";
+import { CAPTURE_VISIBLE_COMMENTS } from "../../services/constants";
 
 
 function getBaseUrl(url: string) {
@@ -563,6 +566,9 @@ export default function SidePanelDataTable(
   >([]);
   const [activeCaseManagementUuid, setActiveCaseManagementUuid] = useState('');
   const [caseManagementError, setCaseManagementError] = useState<string | null>(null);
+  const [isCapturingComments, setIsCapturingComments] = useState(false);
+  const [commentCaptureMessage, setCommentCaptureMessage] = useState<string | null>(null);
+  const [commentCaptureError, setCommentCaptureError] = useState(false);
 
   const [filterValue, setFilterValue] = useState<PreExistingFilter | null>(
     PRE_EXISTING_FILTERS[0] ?? null
@@ -616,6 +622,47 @@ export default function SidePanelDataTable(
       setCaseManagementError(null);
     } catch (saveError) {
       setCaseManagementError(`Unable to set the active case: ${String(saveError)}`);
+    }
+  };
+
+  const handleCaptureVisibleComments = async () => {
+    setIsCapturingComments(true);
+    setCommentCaptureMessage(null);
+    setCommentCaptureError(false);
+    try {
+      const [activeTab] = await chrome.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      if (activeTab?.id == null) {
+        throw new Error('No active browser tab is available.');
+      }
+
+      const response = await chrome.tabs.sendMessage(activeTab.id, {
+        cmd: CAPTURE_VISIBLE_COMMENTS,
+      });
+      if (!response?.completed) {
+        throw new Error(response?.error ?? 'The visible comments could not be captured.');
+      }
+
+      const expansionSummary = response.expandedControlCount
+        ? ` Expanded ${response.expandedControlCount} comments/replies controls.`
+        : ' No additional comment controls were available to expand.';
+      const limitSummary = response.expansionLimitReached
+        ? ' Safety limit reached; review this screen before continuing.'
+        : '';
+      setCommentCaptureMessage(
+        `Saved one screenshot with ${response.commentsCaptured} visible ${response.commentsCaptured === 1 ? 'comment' : 'comments'}.${expansionSummary}${limitSummary} Assigned to the active case if one is selected.`
+      );
+    } catch (captureError) {
+      setCommentCaptureError(true);
+      setCommentCaptureMessage(
+        captureError instanceof Error
+          ? captureError.message
+          : String(captureError)
+      );
+    } finally {
+      setIsCapturingComments(false);
     }
   };
 
@@ -818,6 +865,30 @@ export default function SidePanelDataTable(
           {caseManagementError ? (
             <Alert severity="error" variant="outlined" sx={{ py: 0.5 }}>
               {caseManagementError}
+            </Alert>
+          ) : null}
+          <Button
+            variant="outlined"
+            startIcon={<PhotoCameraIcon />}
+            onClick={handleCaptureVisibleComments}
+            disabled={isCapturingComments || !activeTabUrl}
+          >
+            {isCapturingComments ? 'Expanding and capturing...' : 'Expand & capture comments'}
+          </Button>
+          <Typography variant="caption" color="text.secondary">
+            Expands recognized comment/reply controls on Facebook, YouTube, Reddit,
+            TikTok, X, or Instagram, then saves visible comments in one Rapport with
+            one matching screenshot. Expansion is capped per click and does not
+            scroll the page. Scroll and capture again for another screen. Select an
+            active case above to associate the Rapports with that case.
+          </Typography>
+          {commentCaptureMessage ? (
+            <Alert
+              severity={commentCaptureError ? 'error' : 'success'}
+              variant="outlined"
+              sx={{ py: 0.5 }}
+            >
+              {commentCaptureMessage}
             </Alert>
           ) : null}
 

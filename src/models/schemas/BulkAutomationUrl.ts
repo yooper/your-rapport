@@ -2,6 +2,7 @@ import { IBulkAutomationRecord } from '../../types';
 import { ScheduledAutomation } from './ScheduledAutomation';
 import { DiscoveryPlugin } from './DiscoveryPlugin';
 import { getUtc, getUtcNow } from '../../utilities/transformers';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 
 export default class BulkAutomationUrl implements IBulkAutomationRecord {
   uuid: string;
@@ -48,7 +49,7 @@ export default class BulkAutomationUrl implements IBulkAutomationRecord {
     this.leaseUntil = null;
     this.status = 'queued';
     this.scheduledAutomation = null;
-    this.caseManagementUuid = "30583002-f730-4383-bf28-fdd8aadcf387"
+    this.caseManagementUuid = DEFAULT_CASE_MANAGEMENT_UUID
   }
 
   static createBulkAutomationJob(

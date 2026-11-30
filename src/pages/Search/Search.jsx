@@ -3,7 +3,7 @@ import './Search.css';
 import TopAppBar from '../../components/TopAppBar';
 import { Paper } from '@mui/material';
 import SearchDataTable from '../../components/tables/SearchDataTable';
-import CaseManagementWorkspace from '../../components/CaseManagementWorkspace';
+import CaseManagementDataTable from '../../components/tables/CaseManagementDataTable';
 
 import { hideLoader, showLoader } from '../../utilities/loaders';
 
@@ -28,7 +28,7 @@ export default function Search() {
     <div>
       <TopAppBar />
       <Paper>
-        {isCaseManagement ? <CaseManagementWorkspace /> : <SearchDataTable />}
+        {isCaseManagement ? <CaseManagementDataTable /> : <SearchDataTable />}
       </Paper>
     </div>
   );
