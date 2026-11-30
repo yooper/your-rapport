@@ -6,6 +6,7 @@ import { DiscoveryPlugin } from '../schemas/DiscoveryPlugin';
 import { Rapport } from '../schemas/Rapport';
 import { ScheduledAutomation } from '../schemas/ScheduledAutomation';
 import BulkAutomationUrl from '../schemas/BulkAutomationUrl';
+import type { CaseManagement as CaseManagementData } from '../../types';
 
 const db = new Dexie('YourRapport') as Dexie & {
   selector: EntityTable<Selector, 'name'>;
@@ -19,6 +20,7 @@ const db = new Dexie('YourRapport') as Dexie & {
   rapport: EntityTable<Rapport, 'uuid'>
   scheduledAutomation: EntityTable<ScheduledAutomation, 'uuid'>
   bulkAutomation: EntityTable<BulkAutomationUrl, 'uuid'>
+  caseManagement: EntityTable<CaseManagementData, 'id'>
 };
 db.version(1).stores({
   selector: '&name, selectorTypeName',
@@ -43,5 +45,14 @@ db.version(5).stores({
 db.version(6).stores({
   bulkAutomation: '&uuid'
 });
+db.version(7).stores({
+  rapport: '&uuid, updatedOn, domain, isImportant, caseManagementUuid',
+  caseManagement: '&id, name, status, updatedOn'
+}).upgrade((transaction) =>
+  transaction.table('rapport')
+    .where('caseManagementUuid')
+    .equals('30583002-f730-4383-bf28-fdd8aadcf387')
+    .modify({ caseManagementUuid: null })
+);
 
 export { db };

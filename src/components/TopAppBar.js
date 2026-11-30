@@ -16,9 +16,22 @@ import SyncIcon from '@mui/icons-material/Sync';
 import SyncDisabledIcon from '@mui/icons-material/SyncDisabled';
 import { Configuration } from '../models/schemas/Configuration';
 import SecurityIcon from '@mui/icons-material/Security';
-import { allSitesAccessApproved, removeAllSitesAccess, requestAllSitesAccess } from '../services/manifest_permissions';
+import { allSitesAccessApproved, requestAllSitesAccess } from '../services/manifest_permissions';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { db } from '../models/db/dexieDb';
+
+const getGeminiTooltipColor = (status) => {
+  switch (status) {
+    case 'available':
+      return 'success';
+    case 'downloading':
+      return 'info';
+    case 'downloadable':
+      return 'warning';
+    default:
+      return 'error';
+  }
+};
 
 export default function TopAppBar() {
   const [anchorEl, setAnchorEl] = React.useState(null);
@@ -46,6 +59,7 @@ export default function TopAppBar() {
   const menuItems = [
     { name: 'support', label: 'Support This App($3 per month)', url: 'https://buy.stripe.com/4gM5kDbRcgWW8d7gLedAk00', title:'Help support this app and make this menu item disappear.' },
     { name: 'search', label: 'Dashboard', url: '/search.html', title:'Search, filter, and explore your collection' },
+    { name: 'cases', label: 'Case Management', url: '/search.html?view=cases', title:'Organize saved captures into cases and manage evidence.' },
     { name: 'automations', label: 'Automations', url: '/automation.html', title:'Manage the back log of automations that are queued up to run.' },
     { name: 'options', label: 'Configurations', url: '/options.html', title:'Configure settings, add Api Keys, Tags, Selectors, install Discovery Plugins and more' },
     { name: 'discoveryPlugin', label: 'Discovery Plugins', url: '/options.html?view=discoveryPlugin', title:'Adjust which discovery plugins are active or set to run automatically.' },
@@ -162,10 +176,10 @@ export default function TopAppBar() {
               onClick={async() => {
                 if(geminiTooltip === 'downloadable') {
                   chrome.runtime.sendMessage({cmd: 'installGemini'})
-                }
+                }                
               }}
             >
-              <AutoAwesomeIcon color={ ['available', 'downloading'].includes(geminiTooltip) ? 'info' : 'error'}/>
+              <AutoAwesomeIcon color={getGeminiTooltipColor(geminiTooltip)}/>
             </IconButton>
           </Tooltip>
 

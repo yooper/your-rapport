@@ -163,7 +163,7 @@ export class Rapport {
       attributes: { tab },
       selectors: matchedSelectors,
       tags: tags,
-      caseManagementUuid: "30583002-f730-4383-bf28-fdd8aadcf387",
+      caseManagementUuid: await Rapport.getActiveCaseManagementUuid(),
       note: null,
       isImportant: false,
       relevance: "low",
@@ -274,7 +274,7 @@ export class Rapport {
       attributes: {},
       selectors: [],
       tags: [],
-      caseManagementUuid: "30583002-f730-4383-bf28-fdd8aadcf387",
+      caseManagementUuid: await Rapport.getActiveCaseManagementUuid(),
       note: null,
       isImportant: false,
       relevance: "low",
@@ -310,5 +310,16 @@ export class Rapport {
       // Avoid throwing in capture flows; keep something stable.
       return "";
     }
+  }
+
+  private static async getActiveCaseManagementUuid(): Promise<string | null> {
+    const configuration = await Configuration.getConfiguration();
+    const activeCaseUuid = configuration.activeCaseManagementUuid;
+    if (typeof activeCaseUuid !== 'string') {
+      return null;
+    }
+
+    const activeCase = await db.caseManagement.get(activeCaseUuid);
+    return activeCase?.id ?? null;
   }
 }

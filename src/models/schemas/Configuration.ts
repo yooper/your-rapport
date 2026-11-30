@@ -25,6 +25,7 @@ export interface IConfiguration {
   syncBackgroundArtifactResolution: 'highRes' | 'lowRes' | string;
   geminiModelEnabled: boolean;
   geminiModelDownloaded: boolean;
+  activeCaseManagementUuid?: string | null;
   // Allow future unknown keys without breaking
   [key: string]: unknown;
 }
@@ -56,7 +57,8 @@ export class Configuration {
       // END
       // gemini related info
       geminiModelEnabled: false,
-      geminiModelDownloaded: false
+      geminiModelDownloaded: false,
+      activeCaseManagementUuid: null
     };
   }
 

@@ -103,7 +103,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   else if(message.cmd === 'installGemini'){
-
+    (async () => {
+      // Proceed to request batch or streaming summarization
+      const summarizer = await Summarizer.create({
+        monitor(m) {
+          m.addEventListener('downloadprogress', (e) => {
+            console.log(`Downloaded ${e.loaded * 100}%`);
+          });
+        }
+      });
+      sendResponse({ completed: true });
+    })();    
   }
 
   else if (message.cmd === 'remoteDebug'){

@@ -3,11 +3,13 @@ import './Search.css';
 import TopAppBar from '../../components/TopAppBar';
 import { Paper } from '@mui/material';
 import SearchDataTable from '../../components/tables/SearchDataTable';
+import CaseManagementWorkspace from '../../components/CaseManagementWorkspace';
 
 import { hideLoader, showLoader } from '../../utilities/loaders';
 
 export default function Search() {
   const [isLoading, setIsLoading] = useState(true);
+  const isCaseManagement = new URLSearchParams(window.location.search).get('view') === 'cases';
 
   useEffect(() => {
     async function fetchData() {
@@ -26,7 +28,7 @@ export default function Search() {
     <div>
       <TopAppBar />
       <Paper>
-        <SearchDataTable />
+        {isCaseManagement ? <CaseManagementWorkspace /> : <SearchDataTable />}
       </Paper>
     </div>
   );

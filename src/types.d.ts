@@ -68,7 +68,7 @@ export interface IRapport
   uuid: string;
   screenshot?: string | null;
   accessed: number;
-  caseManagementUuid: string;
+  caseManagementUuid: string | null;
   isImportant: boolean;
   isValidatedSource: boolean;
   note?: string | null;
@@ -98,6 +98,9 @@ export type CaseManagement = ICreatedBy &
     updatedOn?: Date;
     profileName?: string;
     profileImage?: string;
+    tags?: string[];
+    status?: 'open' | 'closed';
+    priority?: 'low' | 'medium' | 'high';
     attributes?: Record<string, any>;
   };
 

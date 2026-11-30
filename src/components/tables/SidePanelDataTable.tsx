@@ -9,11 +9,16 @@ import MUIDataTable, {
 import {
   Alert,
   Autocomplete,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Select,
   Stack,
   TextField,
   Typography,
   Link, Tooltip, FormGroup, InputAdornment,
 } from '@mui/material';
+import type { SelectChangeEvent } from '@mui/material/Select';
 
 import { hideLoader, showLoader } from "../../utilities/loaders";
 import * as cheerio from 'cheerio';
@@ -26,6 +31,7 @@ import { getIntegratedPlugins } from '../../services/discovery_plugin_services';
 import { UrlActionButtons } from '../../slidePanels/SlidePanelAction';
 import { findAllMatches } from '../../utilities/transformers';
 import { db } from "../../models/db/dexieDb";
+import { Configuration } from "../../models/schemas/Configuration";
 
 
 function getBaseUrl(url: string) {
@@ -552,6 +558,11 @@ export default function SidePanelDataTable(
   const [rows, setRows] = useState<IExtractedData[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [caseManagementRecords, setCaseManagementRecords] = useState<
+    { id: string; name: string }[]
+  >([]);
+  const [activeCaseManagementUuid, setActiveCaseManagementUuid] = useState('');
+  const [caseManagementError, setCaseManagementError] = useState<string | null>(null);
 
   const [filterValue, setFilterValue] = useState<PreExistingFilter | null>(
     PRE_EXISTING_FILTERS[0] ?? null
@@ -559,6 +570,54 @@ export default function SidePanelDataTable(
   const [filterInput, setFilterInput] = useState<string>(PRE_EXISTING_FILTERS[0]?.name ?? "");
 
   const selectedFilterId = filterValue?.id ?? "";
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadCaseManagement = async () => {
+      try {
+        const [records, configuration] = await Promise.all([
+          db.caseManagement.orderBy('name').toArray(),
+          Configuration.getConfiguration(),
+        ]);
+        const storedUuid = configuration.activeCaseManagementUuid;
+        const selectedUuid =
+          typeof storedUuid === 'string' &&
+          records.some((record) => record.id === storedUuid)
+            ? storedUuid
+            : '';
+
+        if (isMounted) {
+          setCaseManagementRecords(records);
+          setActiveCaseManagementUuid(selectedUuid);
+        }
+
+        if (storedUuid && !selectedUuid) {
+          await Configuration.setConfigurationValue('activeCaseManagementUuid', null);
+        }
+      } catch (loadError) {
+        if (isMounted) {
+          setCaseManagementError(`Unable to load cases: ${String(loadError)}`);
+        }
+      }
+    };
+
+    void loadCaseManagement();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleActiveCaseChange = async (event: SelectChangeEvent<string>) => {
+    const selectedUuid = event.target.value || null;
+    try {
+      await Configuration.setConfigurationValue('activeCaseManagementUuid', selectedUuid);
+      setActiveCaseManagementUuid(selectedUuid ?? '');
+      setCaseManagementError(null);
+    } catch (saveError) {
+      setCaseManagementError(`Unable to set the active case: ${String(saveError)}`);
+    }
+  };
 
   const columns: MUIDataTableColumnDef[] =
     [
@@ -737,6 +796,31 @@ export default function SidePanelDataTable(
       {/* Autocomplete is NOT in the custom toolbar anymore */}
       <Box sx={{ flex: "0 0 auto" }}>
         <Stack spacing={0.5}>
+          <FormControl fullWidth size="small">
+            <InputLabel id="active-case-management-label">Active case management</InputLabel>
+            <Select
+              labelId="active-case-management-label"
+              label="Active case management"
+              value={activeCaseManagementUuid}
+              onChange={handleActiveCaseChange}
+            >
+              <MenuItem value="">No active case</MenuItem>
+              {caseManagementRecords.map((record) => (
+                <MenuItem key={record.id} value={record.id}>
+                  {record.name}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Typography variant="caption" color="text.secondary">
+            New captures will be added to the active case.
+          </Typography>
+          {caseManagementError ? (
+            <Alert severity="error" variant="outlined" sx={{ py: 0.5 }}>
+              {caseManagementError}
+            </Alert>
+          ) : null}
+
           <Autocomplete<PreExistingFilter, false, false, false>
             options={PRE_EXISTING_FILTERS}
             value={filterValue}

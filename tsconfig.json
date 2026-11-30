@@ -9,11 +9,11 @@
     "strict": true,
     "forceConsistentCasingInFileNames": true,
     "noFallthroughCasesInSwitch": true,
-    "module": "esnext",
-    "moduleResolution": "node",
+    "module": "node20",
     "resolveJsonModule": true,
     "noEmit": false,
-    "jsx": "react"
+    "jsx": "react",
+    "moduleResolution": "node16", // Or "bundler" / "nodenext" depending on your setup
   },
   "include": ["src"],
   "exclude": ["build", "node_modules"]
