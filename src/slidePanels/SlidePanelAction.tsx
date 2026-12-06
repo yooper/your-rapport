@@ -1,13 +1,10 @@
 import * as React from "react";
 import Tooltip from "@mui/material/Tooltip";
 import IconButton from "@mui/material/IconButton";
-import QueueIcon from '@mui/icons-material/Queue';
 import { IExtractedData } from '../types';
-import BulkAutomationUrl from '../models/schemas/BulkAutomationUrl';
-import { createTab, processNotification } from '../utilities/loaders';
+import { createTab } from '../utilities/loaders';
 import Stack from "@mui/material/Stack";
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import { db } from '../models/db/dexieDb';
 
 
 type SlidePanelActionProps = {
@@ -39,20 +36,6 @@ export const SlidePanelAction: React.FC<SlidePanelActionProps> = ({
 
 
 export const urlActions: SlidePanelActionProps[] = [
-  {
-    icon: <QueueIcon />,
-    toolTip: 'test url',
-    pluginType: 'url', // kept for future use
-    onClick: (data: IExtractedData) => {
-      const record = BulkAutomationUrl.createBulkAutomationJob(data.value);
-
-      db.bulkAutomation.add(record).then(() => {
-        processNotification({title:'Queued', message:'Url has been queued. Visit the automations page to start the automation run.', type:'info'});
-      })
-    },
-    disabled:false,
-    data: null
-  },
   {
     icon: <OpenInNewIcon />,
     toolTip: 'Open web page in new tab.',

@@ -29,6 +29,7 @@ import SyncBackgroundSettingsForm from '../forms/SyncSettingsForm';
 
 export default function OptionsLayout() {
   const urlParams = new URL(window.location.href).searchParams;
+  const requestedPluginType = urlParams.get('pluginType') ?? '';
 
   const [selectedComponent, setSelectedComponent] = useState(
     urlParams.get('view') ?? 'browser'
@@ -107,7 +108,10 @@ export default function OptionsLayout() {
           </List>
         </Grid>
         <Grid xs={10}>
-          <Renderer selectedComponent={selectedComponent} />
+          <Renderer
+            selectedComponent={selectedComponent}
+            pluginType={requestedPluginType}
+          />
         </Grid>
       </Grid>
     </Box>
@@ -154,7 +158,7 @@ function Renderer(props) {
     case 'browser':
       return <BrowserSettingsForm />;
     case 'discoveryPlugin':
-      return <DiscoveryPluginDataTable />;
+      return <DiscoveryPluginDataTable pluginType={props.pluginType} />;
     case 'selector':
       return <SelectorDataTable />;
     case 'sync':

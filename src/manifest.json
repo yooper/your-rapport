@@ -60,6 +60,7 @@
       },
       "description": "Starts and stops auto scroll collection process."
     },
+
     "initScanPage": {
       "suggested_key": {
         "default": "Alt+Q"

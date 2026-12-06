@@ -302,7 +302,10 @@ export type SocialCommentPlatform =
   | 'reddit'
   | 'tiktok'
   | 'x'
-  | 'instagram';
+  | 'instagram'
+  | 'linkedin'
+  | 'telegram'
+  | 'discord';
 
 export interface SocialCommentSnapshot {
   id: string;

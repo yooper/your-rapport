@@ -13,12 +13,14 @@ import HelperPopover from '../HelperPopover';
 import LibraryAddIcon from '@mui/icons-material/LibraryAdd';
 import AlarmIcon from '@mui/icons-material/Alarm';
 import BulkAutomationTable from '../tables/BulkAutomationDataTable';
-import { BULK_AUTOMATION } from '../../services/constants';
+import { BULK_AUTOMATION, JOB_QUEUE_VIEW } from '../../services/constants';
 import IconButton from '@mui/material/IconButton';
 import { Tooltip } from '@mui/material';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { createTab } from '../../utilities/loaders';
 import ScheduledAutomationDataTable from '../tables/ScheduledAutomationDataTable';
+import JobQueueDataTable from '../tables/JobQueueDataTable';
+import QueueIcon from '@mui/icons-material/Queue';
 
 export default function AutomationLayout() {
   const urlParams = new URL(window.location.href).searchParams;
@@ -40,6 +42,12 @@ export default function AutomationLayout() {
       message:
         'Set up a scheduled time to open a page and collect',
       url: 'https://github.com/yooper/your-rapport/wiki/scheduled-automations'
+    },
+    {
+      label: 'Job Queue',
+      key: JOB_QUEUE_VIEW,
+      message: 'Review queued, running, and recently completed automation and Discovery Plugin jobs.',
+      url: 'https://github.com/yooper/your-rapport/wiki/Setting-Up-And-Running-Automations'
     }
   ];
 
@@ -91,6 +99,8 @@ function IconMapper(props) {
       return <LibraryAddIcon />;
     case 'scheduled_automation':
       return <AlarmIcon />;
+    case JOB_QUEUE_VIEW:
+      return <QueueIcon />;
     default:
       return <WebIcon />;
   }
@@ -102,6 +112,8 @@ function Renderer(props) {
       return <BulkAutomationTable />;
     case 'scheduled_automation':
       return <ScheduledAutomationDataTable />;
+    case JOB_QUEUE_VIEW:
+      return <JobQueueDataTable />;
     case 'selector_automation':
       return <div>TODO...</div>;
     default:

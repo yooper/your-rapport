@@ -322,6 +322,7 @@ export default function SearchDataTable(props) {
         filterType: 'multiselect',
         filter: true,
         sort: false,
+        searchable: true,
         filterOptions: {
           names: caseManagementFilterNames,
           logic: (caseUuid, filters) => {
@@ -647,20 +648,15 @@ export default function SearchDataTable(props) {
     },
     print: false,
     customSearch: (searchQuery, currentRow, columns) => {
-      let isFound = false;
-      columns.forEach((col, i) => {
-        if (
-          col.searchable &&
-          currentRow[i] != null &&
-          currentRow[i]
-            .toString()
-            .toLowerCase()
-            .includes(searchQuery.toLowerCase())
-        ) {
-          isFound = true;
-        }
+      const query = searchQuery.toLowerCase();
+      return columns.some((col, i) => {
+        if (!col.searchable || currentRow[i] == null) return false;
+        const searchableValue =
+          col.name === 'caseManagementUuid'
+            ? caseManagementNames.get(currentRow[i]) ?? ''
+            : currentRow[i].toString();
+        return searchableValue.toLowerCase().includes(query);
       });
-      return isFound;
     },
     customToolbar: () => {
       return (

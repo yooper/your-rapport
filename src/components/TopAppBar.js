@@ -8,6 +8,16 @@ import { createTab } from '../utilities/loaders';
 import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Menu from '@mui/material/Menu';
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  Link,
+} from '@mui/material';
 import PersonIcon from '@mui/icons-material/Person';
 import PersonOffIcon from '@mui/icons-material/PersonOff';
 import { useEffect, useState } from 'react';
@@ -19,6 +29,9 @@ import SecurityIcon from '@mui/icons-material/Security';
 import { allSitesAccessApproved, requestAllSitesAccess } from '../services/manifest_permissions';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import { db } from '../models/db/dexieDb';
+
+const siteAccessGuideUrl =
+  'https://github.com/yooper/your-rapport/wiki/Setting-Up-And-Running-Automations';
 
 const getGeminiTooltipColor = (status) => {
   switch (status) {
@@ -38,7 +51,10 @@ export default function TopAppBar() {
   const open = Boolean(anchorEl);
   const [auth, setAuth] = React.useState(true);
   const [configuration, setConfiguration] = useState({})
-  const [hasPermission, setHasPermission] = useState(true);
+  const [hasPermission, setHasPermission] = useState(null);
+  const [permissionDialogOpen, setPermissionDialogOpen] = useState(false);
+  const [isRequestingPermission, setIsRequestingPermission] = useState(false);
+  const [permissionRequestError, setPermissionRequestError] = useState(null);
   const [hasGeminiEnabled, setHasGeminiEnabled] = useState(false);
   const [geminiTooltip, setGeminiTooltip] = useState('')
 
@@ -47,13 +63,105 @@ export default function TopAppBar() {
       const user = await getUser();
       setAuth(user && user.verify() ? true : false);
       setConfiguration(await Configuration.getConfiguration());
-      setHasPermission(await allSitesAccessApproved());
       const result = await LanguageModel.availability({ languages: ["en"] })
       setGeminiTooltip(result)
       setHasGeminiEnabled(result === 'available');
     }
     fetchData();
   }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    allSitesAccessApproved()
+      .then((isApproved) => {
+        if (isMounted) setHasPermission(isApproved);
+      })
+      .catch((error) => {
+        if (isMounted) {
+          setHasPermission(null);
+          setPermissionRequestError(
+            `Unable to check website access: ${String(error)}`
+          );
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleRequestWebsiteAccess = async () => {
+    setIsRequestingPermission(true);
+    setPermissionRequestError(null);
+    try {
+      const isApproved = await requestAllSitesAccess();
+      setHasPermission(isApproved);
+      if (isApproved) {
+        setPermissionDialogOpen(false);
+      } else {
+        setPermissionRequestError(
+          'Website access was not approved. You can try again whenever you want to use automations.'
+        );
+      }
+    } catch (error) {
+      setPermissionRequestError(
+        `Chrome could not complete the access request: ${String(error)}`
+      );
+    } finally {
+      setIsRequestingPermission(false);
+    }
+  };
+
+  const permissionTooltip =
+    hasPermission === true ? (
+      <Box sx={{ maxWidth: 280 }}>
+        <Typography variant="body2">
+          Website access is enabled for scheduled and bulk automations and
+          page extraction.
+        </Typography>
+        <Link
+          href={siteAccessGuideUrl}
+          target="_blank"
+          rel="noreferrer"
+          color="inherit"
+        >
+          Read the automation guide
+        </Link>
+      </Box>
+    ) : hasPermission === false ? (
+      <Box sx={{ maxWidth: 280 }}>
+        <Typography variant="body2">
+          Website access is required for scheduled and bulk automations and
+          page extraction. Click to review and approve Chrome’s site-access
+          prompt.
+        </Typography>
+        <Link
+          href={siteAccessGuideUrl}
+          target="_blank"
+          rel="noreferrer"
+          color="inherit"
+        >
+          Read the automation guide
+        </Link>
+      </Box>
+    ) : permissionRequestError ? (
+      <Box sx={{ maxWidth: 280 }}>
+        <Typography variant="body2">
+          Website access status could not be checked. Click to review the
+          access options.
+        </Typography>
+        <Link
+          href={siteAccessGuideUrl}
+          target="_blank"
+          rel="noreferrer"
+          color="inherit"
+        >
+          Read the automation guide
+        </Link>
+      </Box>
+    ) : (
+      'Checking website access…'
+    );
 
 
   const menuItems = [
@@ -144,27 +252,102 @@ export default function TopAppBar() {
           <div>
 
           </div>
+          {hasPermission !== true ? (
+            <Tooltip title={permissionTooltip} placement="bottom">
+              <IconButton
+                size="large"
+                aria-label="Review and approve website access"
+                color="inherit"
+                onClick={() => {
+                  setPermissionRequestError(null);
+                  setPermissionDialogOpen(true);
+                }}
+              >
+                <SecurityIcon
+                  color={hasPermission === false ? 'error' : 'primary'}
+                  sx={
+                    hasPermission === false
+                      ? {
+                          animation: 'site-access-pulse 1.5s ease-in-out infinite',
+                          '@keyframes site-access-pulse': {
+                            '0%, 100%': {
+                              transform: 'scale(1)',
+                              opacity: 0.8,
+                            },
+                            '50%': {
+                              transform: 'scale(1.4)',
+                              opacity: 1,
+                            },
+                          },
+                          '@media (prefers-reduced-motion: reduce)': {
+                            animation: 'none',
+                          },
+                        }
+                      : undefined
+                  }
+                />
+              </IconButton>
+            </Tooltip>
+          ) : null}
 
-          <Tooltip
-            title={ hasPermission ? 'Advanced Scheduled Automations Enabled' : 'Enable the extension access to websites. Turning this feature on enables automations and streamlines data extraction processes.'}>
-            <IconButton
-              size="large"
-              aria-label=""
-              color="inherit"
-              onClick={async() => {
-                if(hasPermission) {
-                  alert('TODO: Find docs to remove permissions.');
-                  setHasPermission(false);
-                }
-                else {
-                  const isPermitted = await requestAllSitesAccess();
-                  setHasPermission(isPermitted);
-                }
-              }}
-            >
-              <SecurityIcon color={ hasPermission ? 'primary' : 'error'}/>
-            </IconButton>
-          </Tooltip>
+          <Dialog
+            open={permissionDialogOpen}
+            onClose={() => setPermissionDialogOpen(false)}
+            maxWidth="sm"
+            fullWidth
+          >
+            <DialogTitle>
+              {hasPermission
+                ? 'Website access is enabled'
+                : 'Enable website access'}
+            </DialogTitle>
+            <DialogContent>
+              <DialogContentText>
+                {hasPermission
+                  ? 'Your Rapport uses website access to open pages and collect data for scheduled and bulk automations and page extraction. You can manage this access in Chrome’s extension settings.'
+                  : 'Your Rapport needs optional access to all websites so scheduled and bulk automations can open pages and page extraction can work across sites. Select Continue to show Chrome’s permission prompt; you can approve or decline there.'}
+              </DialogContentText>
+              {permissionRequestError ? (
+                <Alert severity="error" sx={{ mt: 2 }}>
+                  {permissionRequestError}
+                </Alert>
+              ) : null}
+              <Link
+                href={siteAccessGuideUrl}
+                target="_blank"
+                rel="noreferrer"
+                sx={{ display: 'inline-block', mt: 2 }}
+              >
+                Read the automation guide
+              </Link>
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setPermissionDialogOpen(false)}>
+                Close
+              </Button>
+              {hasPermission ? (
+                <Button
+                  onClick={() =>
+                    chrome.tabs.create({
+                      url: `chrome://extensions/?id=${chrome.runtime.id}`,
+                    })
+                  }
+                >
+                  Manage access in Chrome
+                </Button>
+              ) : (
+                <Button
+                  onClick={handleRequestWebsiteAccess}
+                  disabled={isRequestingPermission}
+                  variant="contained"
+                >
+                  {isRequestingPermission
+                    ? 'Waiting for Chrome…'
+                    : 'Continue to Chrome prompt'}
+                </Button>
+              )}
+            </DialogActions>
+          </Dialog>
 
 
           <Tooltip

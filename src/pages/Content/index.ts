@@ -12,14 +12,16 @@ import {
   AUTOMATION_RUNNING,
   BULK_AUTOMATION,
   CAPTURE_VISIBLE_COMMENTS,
+  CAPTURE_VISIBLE_COMMENTS_PORT,
   CAPTURE_VISIBLE_TAB,
   PAGE_INFO,
-  PAGE_INITIALIZED, STOPPED,
+  PAGE_INITIALIZED,
+  STOP_CAPTURE_SESSION,
 } from '../../services/constants';
 import { getVisibleText } from './modules/visibleElements';
 import { IBulkAutomationRecord, PageInfo } from '../../types';
 import { debug } from '../../services/logger_services';
-import { autoScroller } from './modules/autoScroller';
+import { autoScroller, stopAutoScroller } from './modules/autoScroller';
 import {
   captureVisibleSocialComments,
   expandVisibleSocialComments,
@@ -80,6 +82,151 @@ export function getPageInfo(): PageInfo {
   };
 }
 
+interface SocialCommentCaptureProgress {
+  type: 'progress';
+  phase: 'expanding' | 'capturing' | 'scrolling';
+  screen: number;
+  screenshotsCaptured: number;
+  commentsCaptured: number;
+}
+
+interface SocialCommentCaptureSummary {
+  stopped: boolean;
+  screenshotsCaptured: number;
+  commentsCaptured: number;
+}
+
+const COMMENT_CAPTURE_SCROLL_SETTLE_MS = 850;
+const COMMENT_CAPTURE_BOTTOM_SETTLE_MS = 1_200;
+
+function getScrollMetrics() {
+  const scroller = document.scrollingElement ?? document.documentElement;
+  const viewportHeight = window.innerHeight;
+  const scrollHeight = Math.max(
+    scroller.scrollHeight,
+    document.body?.scrollHeight ?? 0
+  );
+  return {
+    scrollY: window.scrollY,
+    viewportHeight,
+    scrollHeight,
+    maxScrollY: Math.max(0, scrollHeight - viewportHeight),
+  };
+}
+
+function waitForPageScroll(delayMs: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, delayMs));
+}
+
+async function captureSocialCommentsThroughPage(
+  url: string,
+  shouldStop: () => boolean,
+  report: (progress: SocialCommentCaptureProgress) => void
+): Promise<SocialCommentCaptureSummary> {
+  let screenshotsCaptured = 0;
+  let commentsCaptured = 0;
+
+  while (!shouldStop()) {
+    let expandedControlCount = 0;
+    let expansion = await expandVisibleSocialComments(url);
+
+    while (!shouldStop()) {
+      expandedControlCount += expansion.expandedControlCount;
+      report({
+        type: 'progress',
+        phase: 'expanding',
+        screen: screenshotsCaptured + 1,
+        screenshotsCaptured,
+        commentsCaptured,
+      });
+
+      if (!expansion.expansionLimitReached) break;
+      if (expansion.expandedControlCount === 0) {
+        throw new Error('Comment expansion stopped while matching controls remained.');
+      }
+      expansion = await expandVisibleSocialComments(url);
+    }
+
+    if (shouldStop()) break;
+
+    const socialCommentCapture = captureVisibleSocialComments(
+      url,
+      { ...expansion, expandedControlCount, expansionLimitReached: false },
+      true
+    );
+    if (!socialCommentCapture) {
+      throw new Error('The current page is not supported for comment capture.');
+    }
+
+    report({
+      type: 'progress',
+      phase: 'capturing',
+      screen: screenshotsCaptured + 1,
+      screenshotsCaptured,
+      commentsCaptured,
+    });
+
+    const response = await chrome.runtime.sendMessage({
+      cmd: CAPTURE_VISIBLE_TAB,
+      pageInfo: {
+        ...getPageInfo(),
+        socialCommentCapture,
+        sequence: screenshotsCaptured,
+      },
+    });
+    if (!response?.completed) {
+      throw new Error(response?.error ?? 'The viewport screenshot could not be saved.');
+    }
+
+    screenshotsCaptured += 1;
+    commentsCaptured += socialCommentCapture.comments.length;
+    report({
+      type: 'progress',
+      phase: 'scrolling',
+      screen: screenshotsCaptured,
+      screenshotsCaptured,
+      commentsCaptured,
+    });
+
+    const beforeScroll = getScrollMetrics();
+    let nextScrollY = Math.min(
+      beforeScroll.scrollY + beforeScroll.viewportHeight,
+      beforeScroll.maxScrollY
+    );
+
+    if (nextScrollY <= beforeScroll.scrollY + 1) {
+      await waitForPageScroll(COMMENT_CAPTURE_BOTTOM_SETTLE_MS);
+      if (shouldStop()) break;
+
+      const afterSettle = getScrollMetrics();
+      if (
+        afterSettle.maxScrollY <= beforeScroll.scrollY + 1 &&
+        afterSettle.scrollHeight <= beforeScroll.scrollHeight + 1
+      ) {
+        break;
+      }
+      nextScrollY = Math.min(
+        beforeScroll.scrollY + beforeScroll.viewportHeight,
+        afterSettle.maxScrollY
+      );
+    }
+
+    if (nextScrollY > beforeScroll.scrollY + 1) {
+      window.scrollTo({
+        top: nextScrollY,
+        left: 0,
+        behavior: 'instant' as ScrollBehavior,
+      });
+      await waitForPageScroll(COMMENT_CAPTURE_SCROLL_SETTLE_MS);
+    }
+  }
+
+  return {
+    stopped: shouldStop(),
+    screenshotsCaptured,
+    commentsCaptured,
+  };
+}
 
 // --- Initialization ---------------------------------------------------------
 
@@ -91,7 +238,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
   setAutomation(msg);
   setTab(msg);
   switch(msg.cmd){
-    case CAPTURE_VISIBLE_COMMENTS:
+    case CAPTURE_VISIBLE_COMMENTS: {
       void (async () => {
         try {
           const expansion = await expandVisibleSocialComments(window.location.href);
@@ -126,9 +273,14 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         }
       })();
       return true;
+    }
     case PAGE_INFO: {
       const pageInfo = getPageInfo();
       sendResponse({pageInfo});
+      return true;
+    }
+    case STOP_CAPTURE_SESSION: {
+      sendResponse({ stopped: stopAutoScroller() });
       return true;
     }
     case ACTIVATE_AUTOMATION:
@@ -144,9 +296,69 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
       debug('default', {msg, pageInfo: defaultPageInfo})
       break;
     }
-
   }
+});
 
+let isCapturingSocialComments = false;
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== CAPTURE_VISIBLE_COMMENTS_PORT) return;
+
+  let stopRequested = false;
+  let connected = true;
+  let started = false;
+
+  const report = (progress: SocialCommentCaptureProgress) => {
+    if (!connected) return;
+    try {
+      port.postMessage(progress);
+    } catch (error) {
+      stopRequested = true;
+      void debug('Comment capture progress delivery failed', error);
+    }
+  };
+
+  port.onDisconnect.addListener(() => {
+    connected = false;
+    stopRequested = true;
+  });
+
+  port.onMessage.addListener((message: { action?: string }) => {
+    if (message.action === 'stop') {
+      stopRequested = true;
+      return;
+    }
+    if (message.action !== 'start' || started) return;
+    started = true;
+
+    if (isCapturingSocialComments) {
+      port.postMessage({
+        type: 'error',
+        error: 'A comment capture session is already running in this tab.',
+      });
+      port.disconnect();
+      return;
+    }
+
+    isCapturingSocialComments = true;
+    void captureSocialCommentsThroughPage(
+      window.location.href,
+      () => stopRequested,
+      report
+    ).then((summary) => {
+      if (connected) port.postMessage({ type: 'complete', ...summary });
+    }).catch((error: unknown) => {
+      if (connected) {
+        port.postMessage({
+          type: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }).finally(() => {
+      isCapturingSocialComments = false;
+      if (connected) port.disconnect();
+    });
+  });
 });
 
 const signInHandler = (): void => {

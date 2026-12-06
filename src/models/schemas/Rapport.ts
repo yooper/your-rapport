@@ -15,7 +15,9 @@ import { Configuration } from './Configuration';
 import BulkAutomationUrl from './BulkAutomationUrl';
 import { Selector } from './Selector';
 import { Tag } from './Tag';
+import { SocialComment } from './SocialComment';
 import type { SocialCommentCapture } from '../../types';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 
 /**
  * If you have a real Tab type from chrome, prefer that:
@@ -200,11 +202,30 @@ export class Rapport {
    */
   static async add(rapport: Rapport)
   {
-    await db.rapport.add(rapport);
+    const storedRapport = await db.transaction(
+      'rw',
+      db.rapport,
+      db.caseManagement,
+      db.socialComment,
+      async () => {
+        const rapportWithCase = await Rapport.ensureCaseAssignment(rapport);
+        await db.rapport.add(rapportWithCase);
+
+        const capture = rapportWithCase.attributes.socialCommentCapture;
+        if (capture?.comments.length) {
+          await db.socialComment.bulkAdd(
+            capture.comments.map((comment) =>
+              SocialComment.fromSnapshot(comment, capture.platform, rapportWithCase.uuid)
+            )
+          );
+        }
+        return rapportWithCase;
+      }
+    );
     // Queue up the background jobs (fire-and-forget; log when done)
-    applyBackgroundJobs(rapport, 'create').then(() => {
-      debug('background job completed', rapport);
-      Rapport.sync(rapport);
+    applyBackgroundJobs(storedRapport, 'create').then(() => {
+      debug('background job completed', storedRapport);
+      Rapport.sync(storedRapport);
     });
   }
 
@@ -215,12 +236,36 @@ export class Rapport {
   static async put(rapport: Rapport)
   {
     // TODO: there is a bug with duplication,
-    await db.rapport.put(rapport)
+    const storedRapport = await db.transaction(
+      'rw',
+      db.rapport,
+      db.caseManagement,
+      async () => {
+        const rapportWithCase = await Rapport.ensureCaseAssignment(rapport);
+        await db.rapport.put(rapportWithCase);
+        return rapportWithCase;
+      }
+    );
     // Queue up the background jobs (fire-and-forget; log when done)
-    applyBackgroundJobs(rapport, 'update').then(() => {
-      debug('background job completed', rapport);
-      Rapport.sync(rapport);
+    applyBackgroundJobs(storedRapport, 'update').then(() => {
+      debug('background job completed', storedRapport);
+      Rapport.sync(storedRapport);
     });
+  }
+
+  private static async ensureCaseAssignment(rapport: Rapport): Promise<Rapport> {
+    if (
+      rapport.caseManagementUuid &&
+      (await db.caseManagement.get(rapport.caseManagementUuid))
+    ) {
+      return rapport;
+    }
+
+    const defaultCase = await db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID);
+    if (!defaultCase) {
+      throw new Error('The default case is missing from the database.');
+    }
+    return { ...rapport, caseManagementUuid: defaultCase.id };
   }
 
   /**
@@ -332,14 +377,18 @@ export class Rapport {
     }
   }
 
-  private static async getActiveCaseManagementUuid(): Promise<string | null> {
+  private static async getActiveCaseManagementUuid(): Promise<string> {
     const configuration = await Configuration.getConfiguration();
     const activeCaseUuid = configuration.activeCaseManagementUuid;
-    if (typeof activeCaseUuid !== 'string') {
-      return null;
+    if (typeof activeCaseUuid === 'string') {
+      const activeCase = await db.caseManagement.get(activeCaseUuid);
+      if (activeCase) return activeCase.id;
     }
 
-    const activeCase = await db.caseManagement.get(activeCaseUuid);
-    return activeCase?.id ?? null;
+    const defaultCase = await db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID);
+    if (!defaultCase) {
+      throw new Error('The default case is missing from the database.');
+    }
+    return defaultCase.id;
   }
 }

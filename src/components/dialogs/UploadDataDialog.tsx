@@ -22,6 +22,7 @@ import { Artifact } from "../../models/schemas/Artifact";
 import { Attachment } from "../../types";
 import { debug } from "../../services/logger_services";
 import { getUser } from "../../models/schemas/User";
+import { DEFAULT_CASE_MANAGEMENT_UUID } from "../../services/constants";
 
 type UploadDataType = "discoveryPlugin" | "rapport" | string;
 
@@ -112,9 +113,20 @@ export default function UploadDataDialog(props: UploadDataDialogProps): JSX.Elem
     const newRapports: Rapport[] = normalizeToArray<Rapport>(parsed);
 
     await debug(`${newRapports.length} rapports are ready to be processed`);
+    const [existingCases, defaultCase] = await Promise.all([
+      db.caseManagement.toArray(),
+      db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID),
+    ]);
+    if (!defaultCase) {
+      throw new Error("The default case is missing from the database.");
+    }
+    const caseIds = new Set(existingCases.map((record) => record.id));
 
     for (const rapport of newRapports) {
       await debug(`Processing rapport ${rapport.uuid}`);
+      if (!rapport.caseManagementUuid || !caseIds.has(rapport.caseManagementUuid)) {
+        rapport.caseManagementUuid = defaultCase.id;
+      }
       const artifacts: Artifact[] = [];
       const attachments: Attachment[] = [];
 

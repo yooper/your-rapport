@@ -10,6 +10,7 @@ import { db } from '../../models/db/dexieDb';
 import { CaseManagementRecord } from '../../models/schemas/CaseManagement';
 import CaseManagementFormDialog from '../dialogs/CaseManagementFormDialog';
 import { processNotification } from '../../utilities/loaders';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 
 export default function CaseManagementDataTable() {
   const [rows, setRows] = useState<CaseManagementRecord[]>([]);
@@ -60,6 +61,8 @@ export default function CaseManagementDataTable() {
 
   const options: MUIDataTableOptions = {
     searchAlwaysOpen: true,
+    isRowSelectable: (dataIndex: number) =>
+      rows[dataIndex]?.id !== DEFAULT_CASE_MANAGEMENT_UUID,
     onRowsDelete: async (rowsDeleted: {
       lookup: Record<number, boolean>;
       data: MUIDataTableIsRowCheck[];
@@ -69,18 +72,7 @@ export default function CaseManagementDataTable() {
         .filter((id): id is string => Boolean(id));
 
       try {
-        await db.transaction(
-          'rw',
-          db.caseManagement,
-          db.rapport,
-          async () => {
-            await db.rapport
-              .where('caseManagementUuid')
-              .anyOf(ids)
-              .modify({ caseManagementUuid: null });
-            await db.caseManagement.bulkDelete(ids);
-          }
-        );
+        await CaseManagementRecord.deleteMany(ids);
         const nextRows = await db.caseManagement.toArray();
         setRows(nextRows as CaseManagementRecord[]);
         processNotification({

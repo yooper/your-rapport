@@ -41,6 +41,11 @@ export const AUTO_COLLECT_STARTING = 'autoCollectStarting' as const;
 export const AUTOMATION_RUNNING = 'automationRunning' as const;
 export const CAPTURE_VISIBLE_TAB = 'captureVisibleTab' as const;
 export const CAPTURE_VISIBLE_COMMENTS = 'captureVisibleComments' as const;
+export const CAPTURE_VISIBLE_COMMENTS_PORT = 'captureVisibleCommentsPort' as const;
+export const START_SOCIAL_COMMENT_CAPTURE = 'startSocialCommentCapture' as const;
+export const STOP_CAPTURE_SESSION = 'stopCaptureSession' as const;
+export const GET_JOB_QUEUE_SNAPSHOT = 'getJobQueueSnapshot' as const;
+export const JOB_QUEUE_VIEW = 'job_queue' as const;
 export const ENQUEUE_BULK_AUTOMATION_URL = 'enqueueBulkAutomationUrl' as const;
 export const STOP_SCRIPT = 'stopScript' as const;
 
@@ -63,6 +68,9 @@ export type CommandName =
   | typeof AUTOMATION_RUNNING
   | typeof CAPTURE_VISIBLE_TAB
   | typeof CAPTURE_VISIBLE_COMMENTS
+  | typeof START_SOCIAL_COMMENT_CAPTURE
+  | typeof STOP_CAPTURE_SESSION
+  | typeof GET_JOB_QUEUE_SNAPSHOT
   | typeof ENQUEUE_BULK_AUTOMATION_URL
   | typeof STOP_SCRIPT
   | typeof PAGE_INITIALIZED

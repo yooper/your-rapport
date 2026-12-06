@@ -9,32 +9,22 @@ import MUIDataTable, {
 import {
   Alert,
   Autocomplete,
-  Button,
-  FormControl,
-  InputLabel,
-  MenuItem,
-  Select,
   Stack,
   TextField,
   Typography,
   Link, Tooltip, FormGroup, InputAdornment,
 } from '@mui/material';
-import type { SelectChangeEvent } from '@mui/material/Select';
-
 import { hideLoader, showLoader } from "../../utilities/loaders";
 import * as cheerio from 'cheerio';
 import { ExtractContext, IExtractedData, MetaTagRecord, PageInfo, PreExistingFilter, Selector } from '../../types';
 import IconButton from '@mui/material/IconButton';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import PhotoCameraIcon from '@mui/icons-material/PhotoCamera';
 import { DiscoveryPlugin } from '../../models/schemas/DiscoveryPlugin';
 import DiscoveryPluginDialog from '../dialogs/DiscoveryPluginDialog';
 import { getIntegratedPlugins } from '../../services/discovery_plugin_services';
 import { UrlActionButtons } from '../../slidePanels/SlidePanelAction';
 import { findAllMatches } from '../../utilities/transformers';
 import { db } from "../../models/db/dexieDb";
-import { Configuration } from "../../models/schemas/Configuration";
-import { CAPTURE_VISIBLE_COMMENTS } from "../../services/constants";
 
 
 function getBaseUrl(url: string) {
@@ -561,14 +551,6 @@ export default function SidePanelDataTable(
   const [rows, setRows] = useState<IExtractedData[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [caseManagementRecords, setCaseManagementRecords] = useState<
-    { id: string; name: string }[]
-  >([]);
-  const [activeCaseManagementUuid, setActiveCaseManagementUuid] = useState('');
-  const [caseManagementError, setCaseManagementError] = useState<string | null>(null);
-  const [isCapturingComments, setIsCapturingComments] = useState(false);
-  const [commentCaptureMessage, setCommentCaptureMessage] = useState<string | null>(null);
-  const [commentCaptureError, setCommentCaptureError] = useState(false);
 
   const [filterValue, setFilterValue] = useState<PreExistingFilter | null>(
     PRE_EXISTING_FILTERS[0] ?? null
@@ -576,95 +558,6 @@ export default function SidePanelDataTable(
   const [filterInput, setFilterInput] = useState<string>(PRE_EXISTING_FILTERS[0]?.name ?? "");
 
   const selectedFilterId = filterValue?.id ?? "";
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const loadCaseManagement = async () => {
-      try {
-        const [records, configuration] = await Promise.all([
-          db.caseManagement.orderBy('name').toArray(),
-          Configuration.getConfiguration(),
-        ]);
-        const storedUuid = configuration.activeCaseManagementUuid;
-        const selectedUuid =
-          typeof storedUuid === 'string' &&
-          records.some((record) => record.id === storedUuid)
-            ? storedUuid
-            : '';
-
-        if (isMounted) {
-          setCaseManagementRecords(records);
-          setActiveCaseManagementUuid(selectedUuid);
-        }
-
-        if (storedUuid && !selectedUuid) {
-          await Configuration.setConfigurationValue('activeCaseManagementUuid', null);
-        }
-      } catch (loadError) {
-        if (isMounted) {
-          setCaseManagementError(`Unable to load cases: ${String(loadError)}`);
-        }
-      }
-    };
-
-    void loadCaseManagement();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  const handleActiveCaseChange = async (event: SelectChangeEvent<string>) => {
-    const selectedUuid = event.target.value || null;
-    try {
-      await Configuration.setConfigurationValue('activeCaseManagementUuid', selectedUuid);
-      setActiveCaseManagementUuid(selectedUuid ?? '');
-      setCaseManagementError(null);
-    } catch (saveError) {
-      setCaseManagementError(`Unable to set the active case: ${String(saveError)}`);
-    }
-  };
-
-  const handleCaptureVisibleComments = async () => {
-    setIsCapturingComments(true);
-    setCommentCaptureMessage(null);
-    setCommentCaptureError(false);
-    try {
-      const [activeTab] = await chrome.tabs.query({
-        active: true,
-        lastFocusedWindow: true,
-      });
-      if (activeTab?.id == null) {
-        throw new Error('No active browser tab is available.');
-      }
-
-      const response = await chrome.tabs.sendMessage(activeTab.id, {
-        cmd: CAPTURE_VISIBLE_COMMENTS,
-      });
-      if (!response?.completed) {
-        throw new Error(response?.error ?? 'The visible comments could not be captured.');
-      }
-
-      const expansionSummary = response.expandedControlCount
-        ? ` Expanded ${response.expandedControlCount} comments/replies controls.`
-        : ' No additional comment controls were available to expand.';
-      const limitSummary = response.expansionLimitReached
-        ? ' Safety limit reached; review this screen before continuing.'
-        : '';
-      setCommentCaptureMessage(
-        `Saved one screenshot with ${response.commentsCaptured} visible ${response.commentsCaptured === 1 ? 'comment' : 'comments'}.${expansionSummary}${limitSummary} Assigned to the active case if one is selected.`
-      );
-    } catch (captureError) {
-      setCommentCaptureError(true);
-      setCommentCaptureMessage(
-        captureError instanceof Error
-          ? captureError.message
-          : String(captureError)
-      );
-    } finally {
-      setIsCapturingComments(false);
-    }
-  };
 
   const columns: MUIDataTableColumnDef[] =
     [
@@ -843,55 +736,6 @@ export default function SidePanelDataTable(
       {/* Autocomplete is NOT in the custom toolbar anymore */}
       <Box sx={{ flex: "0 0 auto" }}>
         <Stack spacing={0.5}>
-          <FormControl fullWidth size="small">
-            <InputLabel id="active-case-management-label">Active case management</InputLabel>
-            <Select
-              labelId="active-case-management-label"
-              label="Active case management"
-              value={activeCaseManagementUuid}
-              onChange={handleActiveCaseChange}
-            >
-              <MenuItem value="">No active case</MenuItem>
-              {caseManagementRecords.map((record) => (
-                <MenuItem key={record.id} value={record.id}>
-                  {record.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-          <Typography variant="caption" color="text.secondary">
-            New captures will be added to the active case.
-          </Typography>
-          {caseManagementError ? (
-            <Alert severity="error" variant="outlined" sx={{ py: 0.5 }}>
-              {caseManagementError}
-            </Alert>
-          ) : null}
-          <Button
-            variant="outlined"
-            startIcon={<PhotoCameraIcon />}
-            onClick={handleCaptureVisibleComments}
-            disabled={isCapturingComments || !activeTabUrl}
-          >
-            {isCapturingComments ? 'Expanding and capturing...' : 'Expand & capture comments'}
-          </Button>
-          <Typography variant="caption" color="text.secondary">
-            Expands recognized comment/reply controls on Facebook, YouTube, Reddit,
-            TikTok, X, or Instagram, then saves visible comments in one Rapport with
-            one matching screenshot. Expansion is capped per click and does not
-            scroll the page. Scroll and capture again for another screen. Select an
-            active case above to associate the Rapports with that case.
-          </Typography>
-          {commentCaptureMessage ? (
-            <Alert
-              severity={commentCaptureError ? 'error' : 'success'}
-              variant="outlined"
-              sx={{ py: 0.5 }}
-            >
-              {commentCaptureMessage}
-            </Alert>
-          ) : null}
-
           <Autocomplete<PreExistingFilter, false, false, false>
             options={PRE_EXISTING_FILTERS}
             value={filterValue}

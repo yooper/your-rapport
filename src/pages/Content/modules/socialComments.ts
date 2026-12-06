@@ -3,6 +3,10 @@ import type {
   SocialCommentPlatform,
   SocialCommentSnapshot,
 } from '../../../types';
+import {
+  getSocialCommentPlatform,
+  isSocialCommentCapturePage,
+} from './socialCommentPlatforms';
 
 type PlatformAdapter = {
   platform: SocialCommentPlatform;
@@ -43,8 +47,8 @@ const platformAdapters: Record<SocialCommentPlatform, PlatformAdapter> = {
     textSelector: '[slot="comment"], [data-testid="comment"]',
     timestampSelector: 'time',
     reactionSelector: '[aria-label*="vote"], [aria-label*="upvote"]',
-    expandSelector: 'shreddit-comment button, shreddit-comment [role="button"], [data-testid="comment"] button, button[slot="more-comments"]',
-    expandPattern: /(?:load|show|view|continue)\s+(?:\d+\s+)?(?:more\s+)?(?:comments?|repl(?:y|ies)|thread)/i,
+    expandSelector: 'button, [role="button"], a[role="button"]',
+    expandPattern: /(?:load|show|view|continue|see|more|expand)\s+(?:all\s+)?(?:\d+\s+)?(?:more\s+)?(?:comments?|repl(?:y|ies)|thread)/i,
   },
   tiktok: {
     platform: 'tiktok',
@@ -76,6 +80,36 @@ const platformAdapters: Record<SocialCommentPlatform, PlatformAdapter> = {
     expandSelector: 'article button, article [role="button"], article a[role="button"]',
     expandPattern: /(?:view|see|load)\s+(?:all\s+)?(?:\d+\s+)?(?:more\s+)?(?:comments?|repl(?:y|ies))/i,
   },
+  linkedin: {
+    platform: 'linkedin',
+    commentSelector: '.comments-comment-item, [data-urn*="comment"]',
+    authorSelector: '.comments-comment-item__actor-link, a[href*="/in/"]',
+    textSelector: '.comments-comment-item__main-content, .comments-comment-item-content-body, [data-test-id="comment-content"]',
+    timestampSelector: 'time, .comments-comment-item__timestamp',
+    reactionSelector: '[aria-label*="reaction"], [aria-label*="Like"]',
+    expandSelector: 'button, [role="button"], a[role="button"]',
+    expandPattern: /(?:load|view|show|see)\s+(?:all\s+)?(?:\d+\s+)?(?:more\s+)?(?:comments?|repl(?:y|ies))/i,
+  },
+  telegram: {
+    platform: 'telegram',
+    commentSelector: '.tgme_widget_message, .bubble[data-mid]',
+    authorSelector: '.tgme_widget_message_owner_name, .peer-title, [class*="sender-title"]',
+    textSelector: '.tgme_widget_message_text, .message-content, .text-content',
+    timestampSelector: '.tgme_widget_message_date time, time, .time',
+    reactionSelector: '.tgme_widget_message_reactions, [aria-label*="reaction"]',
+    expandSelector: 'button, [role="button"], a[role="button"]',
+    expandPattern: /(?:load|view|show|see)\s+(?:all\s+)?(?:\d+\s+)?(?:more\s+)?(?:comments?|repl(?:y|ies))/i,
+  },
+  discord: {
+    platform: 'discord',
+    commentSelector: 'li[id^="chat-messages-"], [id^="chat-messages-"], [class*="messageListItem"]',
+    authorSelector: '[id^="message-username-"], [class*="username"]',
+    textSelector: '[id^="message-content-"], [class*="messageContent"]',
+    timestampSelector: 'time',
+    reactionSelector: '[class*="reaction"]',
+    expandSelector: 'button, [role="button"], a[role="button"]',
+    expandPattern: /(?:view|show|load)\s+(?:all\s+)?(?:\d+\s+)?(?:more\s+)?(?:comments?|repl(?:y|ies))/i,
+  },
 };
 
 const MAX_EXPANSION_CLICKS = 20;
@@ -90,49 +124,43 @@ export interface SocialCommentExpansionResult {
   expansionLimitReached: boolean;
 }
 
-function getPlatform(url: string): SocialCommentPlatform | null {
-  try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
-    if (host === 'facebook.com' || host.endsWith('.facebook.com')) return 'facebook';
-    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') return 'youtube';
-    if (host === 'reddit.com' || host.endsWith('.reddit.com')) return 'reddit';
-    if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) return 'tiktok';
-    if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) return 'x';
-    if (host === 'instagram.com' || host.endsWith('.instagram.com')) return 'instagram';
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 function isInViewport(element: Element): boolean {
   const rect = element.getBoundingClientRect();
+  const view = element.ownerDocument.defaultView;
   return rect.width > 0 &&
     rect.height > 0 &&
     rect.bottom > 0 &&
     rect.right > 0 &&
-    rect.top < window.innerHeight &&
-    rect.left < window.innerWidth;
+    rect.top < (view?.innerHeight ?? 0) &&
+    rect.left < (view?.innerWidth ?? 0);
 }
 
 function normalizeText(value: string | null | undefined): string {
   return (value ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function queryAllDeep(root: Node & ParentNode, selector: string): Element[] {
-  const matches = Array.from(root.querySelectorAll(selector));
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+function queryAllDeep(root: Document | ShadowRoot | Element, selector: string): Element[] {
+  const matches = new Set(Array.from(root.querySelectorAll(selector)));
+  const doc = root instanceof Document ? root : root.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return Array.from(matches);
+
+  if (root instanceof view.HTMLElement && root.shadowRoot) {
+    queryAllDeep(root.shadowRoot, selector).forEach((match) => matches.add(match));
+  }
+
+  const walker = doc.createTreeWalker(root, view.NodeFilter.SHOW_ELEMENT);
   let node = walker.nextNode();
 
   while (node) {
-    const element = node as Element;
-    if (element instanceof HTMLElement && element.shadowRoot) {
-      matches.push(...queryAllDeep(element.shadowRoot, selector));
+    const element = node as HTMLElement;
+    if (element instanceof view.HTMLElement && element.shadowRoot) {
+      queryAllDeep(element.shadowRoot, selector).forEach((match) => matches.add(match));
     }
     node = walker.nextNode();
   }
 
-  return matches;
+  return Array.from(matches);
 }
 
 function getComposedParent(element: Element): Element | null {
@@ -174,9 +202,10 @@ function getControlLabel(element: Element): string {
 }
 
 function isDisabled(element: Element): boolean {
-  return element instanceof HTMLButtonElement
-    ? element.disabled || element.getAttribute('aria-disabled') === 'true'
-    : element.getAttribute('aria-disabled') === 'true';
+  const view = element.ownerDocument.defaultView;
+  return Boolean(view && element instanceof view.HTMLButtonElement &&
+    (element.disabled || element.getAttribute('aria-disabled') === 'true')) ||
+    element.getAttribute('aria-disabled') === 'true';
 }
 
 function getExpansionSignature(
@@ -193,6 +222,10 @@ function getExpansionSignature(
 }
 
 async function waitForExpansion(control: Element): Promise<void> {
+  const doc = control.ownerDocument;
+  const view = doc.defaultView;
+  if (!view || typeof view.MutationObserver !== 'function') return;
+
   await new Promise<void>((resolve) => {
     let minimumDelayElapsed = false;
     let sawMutation = false;
@@ -202,32 +235,32 @@ async function waitForExpansion(control: Element): Promise<void> {
     let observer: MutationObserver | undefined;
     const finish = () => {
       observer?.disconnect();
-      if (quietTimer !== undefined) window.clearTimeout(quietTimer);
-      window.clearTimeout(minimumTimer);
-      window.clearTimeout(maximumTimer);
+      if (quietTimer !== undefined) view.clearTimeout(quietTimer);
+      view.clearTimeout(minimumTimer);
+      view.clearTimeout(maximumTimer);
       resolve();
     };
 
-    observer = new MutationObserver(() => {
+    observer = new view.MutationObserver(() => {
       sawMutation = true;
       if (minimumDelayElapsed) {
-        if (quietTimer !== undefined) window.clearTimeout(quietTimer);
-        quietTimer = window.setTimeout(finish, DOM_QUIET_DELAY_MS);
+        if (quietTimer !== undefined) view.clearTimeout(quietTimer);
+        quietTimer = view.setTimeout(finish, DOM_QUIET_DELAY_MS);
       }
     });
 
-    minimumTimer = window.setTimeout(() => {
+    minimumTimer = view.setTimeout(() => {
       minimumDelayElapsed = true;
       if (sawMutation) {
-        quietTimer = window.setTimeout(finish, DOM_QUIET_DELAY_MS);
+        quietTimer = view.setTimeout(finish, DOM_QUIET_DELAY_MS);
       } else {
         finish();
       }
     }, EXPANSION_SETTLE_DELAY_MS);
-    maximumTimer = window.setTimeout(finish, MAX_EXPANSION_WAIT_MS);
-    const roots: Node[] = [document.body];
+    maximumTimer = view.setTimeout(finish, MAX_EXPANSION_WAIT_MS);
+    const roots: Node[] = doc.body ? [doc.body] : [];
     const controlRoot = control.getRootNode();
-    if (controlRoot instanceof ShadowRoot) roots.push(controlRoot);
+    if (controlRoot instanceof view.ShadowRoot) roots.push(controlRoot);
     roots.forEach((root) =>
       observer?.observe(root, {
         childList: true,
@@ -241,7 +274,7 @@ async function waitForExpansion(control: Element): Promise<void> {
 export async function expandVisibleSocialComments(
   url: string
 ): Promise<SocialCommentExpansionResult> {
-  const platform = getPlatform(url);
+  const platform = getSocialCommentPlatform(url);
   if (!platform) {
     return { platform: null, expandedControlCount: 0, expansionLimitReached: false };
   }
@@ -255,13 +288,13 @@ export async function expandVisibleSocialComments(
   const startTime = Date.now();
   const expandedControls = new Set<string>();
   let expandedControlCount = 0;
-  let control: Element | undefined;
+  let hasMatchingControl = false;
 
   while (
     expandedControlCount < MAX_EXPANSION_CLICKS &&
     Date.now() - startTime < MAX_EXPANSION_DURATION_MS
   ) {
-    control = queryAllDeep(document, adapter.expandSelector).find((candidate) => {
+    const control = queryAllDeep(document, adapter.expandSelector).find((candidate) => {
       if (!isInViewport(candidate) || isDisabled(candidate)) return false;
       const label = getControlLabel(candidate);
       if (!adapter.expandPattern.test(label)) return false;
@@ -274,21 +307,35 @@ export async function expandVisibleSocialComments(
 
     const label = getControlLabel(control);
     expandedControls.add(getExpansionSignature(control, adapter, url, label));
-    if (control instanceof HTMLElement) {
-      control.click();
-    } else {
+    const view = control.ownerDocument.defaultView;
+    if (!view || !(control instanceof view.HTMLElement)) {
       break;
     }
+    control.click();
 
     expandedControlCount += 1;
     await waitForExpansion(control);
   }
 
-  const expansionLimitReached =
+  if (
     expandedControlCount >= MAX_EXPANSION_CLICKS ||
-    (Date.now() - startTime >= MAX_EXPANSION_DURATION_MS && Boolean(control));
+    Date.now() - startTime >= MAX_EXPANSION_DURATION_MS
+  ) {
+    hasMatchingControl = queryAllDeep(document, adapter.expandSelector).some((candidate) => {
+      if (!isInViewport(candidate) || isDisabled(candidate)) return false;
+      const label = getControlLabel(candidate);
+      return adapter.expandPattern.test(label) &&
+        !expandedControls.has(
+          getExpansionSignature(candidate, adapter, url, label)
+        );
+    });
+  }
 
-  return { platform, expandedControlCount, expansionLimitReached };
+  return {
+    platform,
+    expandedControlCount,
+    expansionLimitReached: hasMatchingControl,
+  };
 }
 
 function getText(element: Element, selector: string): string {
@@ -321,11 +368,17 @@ function extractComment(
   const author = queryAllDeep(element, adapter.authorSelector)[0];
   const authorName = normalizeText(author?.textContent) || null;
   const authorHrefValue = author?.getAttribute('href');
-  const authorHref = author instanceof HTMLAnchorElement
-    ? author.href
-    : authorHrefValue
-      ? new URL(authorHrefValue, postUrl).href
-      : null;
+  let authorHref: string | null = null;
+  if (authorHrefValue) {
+    try {
+      const resolvedAuthorHref = new URL(authorHrefValue, postUrl);
+      if (resolvedAuthorHref.protocol === 'http:' || resolvedAuthorHref.protocol === 'https:') {
+        authorHref = resolvedAuthorHref.href;
+      }
+    } catch {
+      authorHref = null;
+    }
+  }
   const timestampElement = queryAllDeep(element, adapter.timestampSelector)[0];
   const timestamp = timestampElement?.getAttribute('datetime') ??
     timestampElement?.getAttribute('title') ??
@@ -363,10 +416,11 @@ export function captureVisibleSocialComments(
     platform: null,
     expandedControlCount: 0,
     expansionLimitReached: false,
-  }
+  },
+  includeEmpty = false
 ): SocialCommentCapture | null {
-  const platform = getPlatform(url);
-  if (!platform) return null;
+  const platform = getSocialCommentPlatform(url);
+  if (!platform || !isSocialCommentCapturePage(url)) return null;
 
   const adapter = platformAdapters[platform];
   const visibleComments = Array.from(
@@ -381,8 +435,15 @@ export function captureVisibleSocialComments(
         visibleComments.length,
         ...visibleComments.filter((element) => {
           const ownPostLink = element.querySelector('time')?.closest('a[href*="/status/"]');
-          if (!(ownPostLink instanceof HTMLAnchorElement)) return true;
-          const ownPostId = new URL(ownPostLink.href).pathname.match(/\/status\/([^/]+)/)?.[1];
+          const ownPostHref = ownPostLink?.getAttribute('href');
+          if (!ownPostHref) return true;
+          let ownPostUrl: URL;
+          try {
+            ownPostUrl = new URL(ownPostHref, url);
+          } catch {
+            return true;
+          }
+          const ownPostId = ownPostUrl.pathname.match(/\/status\/([^/]+)/)?.[1];
           return ownPostId !== postId;
         })
       );
@@ -395,7 +456,7 @@ export function captureVisibleSocialComments(
     if (comment) unique.set(comment.id, comment);
   });
 
-  if (unique.size === 0) return null;
+  if (unique.size === 0 && !includeEmpty) return null;
 
   return {
     platform,

@@ -1,15 +1,38 @@
-import { IBackgroundJob } from '../../types';
+import type { IRapport } from '../../types';
+import type { DiscoveryPlugin } from './DiscoveryPlugin';
 import { discoveryPluginRunner } from '../../services/discovery_plugin_services';
 import { debug } from '../../services/logger_services';
 
-/**
- * TODO: Add persistent queue
- */
+export interface JobQueueEntry {
+  uuid: string;
+  discoveryPlugin: DiscoveryPlugin;
+  rapport: IRapport;
+  selectorValue: string | number | null;
+  status: 'queued' | 'in progress' | 'error' | 'completed';
+  details: string | null;
+  createdOn: number;
+  startedOn: number | null;
+  completedOn: number | null;
+}
+
+export interface JobQueueSnapshotEntry {
+  uuid: string;
+  pluginType: string;
+  pluginLabel: string;
+  rapportUrl: string;
+  status: JobQueueEntry['status'];
+  details: string | null;
+  createdOn: number;
+  startedOn: number | null;
+  completedOn: number | null;
+}
+
 export class JobQueue {
-  private static queue: IBackgroundJob[] = [];
+  private static queue: JobQueueEntry[] = [];
+  private static history: JobQueueEntry[] = [];
   private isProcessing: boolean = false;
   private readonly concurrencyLimit: number;
-  private activeJobs: number = 0;
+  private activeJobs: JobQueueEntry[] = [];
 
   constructor(concurrencyLimit: number = 1) {
     this.concurrencyLimit = concurrencyLimit;
@@ -19,9 +42,46 @@ export class JobQueue {
    * Adds a job to the queue.
    * @param job The asynchronous function to be executed.
    */
-  enqueue(job: IBackgroundJob): void {
-    JobQueue.queue.push(job);
-    this.processQueue();
+  enqueue(
+    job: Pick<JobQueueEntry, 'discoveryPlugin' | 'rapport'> &
+      Partial<Pick<JobQueueEntry, 'selectorValue'>>
+  ): void {
+    JobQueue.queue.push({
+      uuid: crypto.randomUUID(),
+      discoveryPlugin: job.discoveryPlugin,
+      rapport: job.rapport,
+      selectorValue: job.selectorValue ?? null,
+      status: 'queued',
+      details: null,
+      createdOn: Date.now(),
+      startedOn: null,
+      completedOn: null,
+    });
+    void this.processQueue();
+  }
+
+  getSnapshot(): {
+    queued: JobQueueSnapshotEntry[];
+    active: JobQueueSnapshotEntry[];
+    recent: JobQueueSnapshotEntry[];
+  } {
+    const summarize = (job: JobQueueEntry): JobQueueSnapshotEntry => ({
+      uuid: job.uuid,
+      pluginType: job.discoveryPlugin.pluginType,
+      pluginLabel: job.discoveryPlugin.label ?? 'Unnamed plugin',
+      rapportUrl: job.rapport.url,
+      status: job.status,
+      details: job.details,
+      createdOn: job.createdOn,
+      startedOn: job.startedOn,
+      completedOn: job.completedOn,
+    });
+
+    return {
+      queued: JobQueue.queue.map(summarize),
+      active: this.activeJobs.map(summarize),
+      recent: JobQueue.history.map(summarize),
+    };
   }
 
   /**
@@ -33,22 +93,35 @@ export class JobQueue {
     }
 
     this.isProcessing = true;
-    while (JobQueue.queue.length > 0 && this.activeJobs < this.concurrencyLimit) {
+    while (
+      JobQueue.queue.length > 0 &&
+      this.activeJobs.length < this.concurrencyLimit
+    ) {
       const job = JobQueue.queue.shift(); // Get the next job
-      if (job) {
-        this.activeJobs++;
-        try {
-          const {discoveryPlugin, rapport, selectorValue} = job;
-          // toggle the background runner to a foreground runner
-          await discoveryPluginRunner(discoveryPlugin, rapport, selectorValue)
-        } catch (error) {
-          debug("Job failed:", error);
-          // Implement retry logic or error handling here
-        } finally {
-          this.activeJobs--;
-          // Continue processing if there are more jobs and capacity
-          await this.processQueue();
-        }
+      if (!job) continue;
+
+      this.activeJobs.push(job);
+      job.status = 'in progress';
+      job.startedOn = Date.now();
+      try {
+        await discoveryPluginRunner(
+          job.discoveryPlugin,
+          job.rapport,
+          job.selectorValue
+        );
+        job.status = 'completed';
+        job.details = 'Completed successfully';
+      } catch (error) {
+        job.status = 'error';
+        job.details = error instanceof Error ? error.message : String(error);
+        void debug('Job failed:', error);
+      } finally {
+        job.completedOn = Date.now();
+        this.activeJobs = this.activeJobs.filter(
+          (activeJob) => activeJob.uuid !== job.uuid
+        );
+        JobQueue.history.unshift(job);
+        JobQueue.history.splice(20);
       }
     }
     this.isProcessing = false;

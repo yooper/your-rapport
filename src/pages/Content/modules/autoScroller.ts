@@ -44,26 +44,84 @@ type AnyRecord = Record<string, unknown>;
 const DEFAULT_DELAY_MS = 1050;
 const MAX_RUNTIME_ERRORS_BEFORE_STOP = 3;
 
-let capturedHeight = 0;
 let screenCollectionCount = 0;
 let automation: BulkAutomationRecord | null = null;
 
 /** Used to detect non-scrolling issue */
-let previousWindowScrollY = -1;
+let previousScrollTop = -1;
 
 /** Prevents overlapping loops (each start/stop bumps this token) */
 let runToken = 0;
 
 /** Soft-fail counter for transient runtime errors */
 let consecutiveRuntimeErrors = 0;
+let activeScrollElement: HTMLElement | null = null;
+
+export function stopAutoScroller(): boolean {
+  const wasActive = state === STATE_ACTIVE;
+  runToken++;
+  state = STATE_STOPPED;
+  return wasActive;
+}
 
 function isObject(v: unknown): v is AnyRecord {
   return typeof v === "object" && v !== null;
 }
 
 function getScrollDetailsByHostName(): { scrollElement: HTMLElement; direction: Direction } {
-  // If you later need per-host logic, keep returning an HTMLElement (scrollTop/scrollHeight/clientHeight).
-  return { scrollElement: document.documentElement, direction: "down" };
+  const documentScrollElement =
+    (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+
+  if (isScrollable(documentScrollElement)) {
+    activeScrollElement = documentScrollElement;
+    return { scrollElement: documentScrollElement, direction: "down" };
+  }
+
+  if (activeScrollElement?.isConnected && isScrollable(activeScrollElement)) {
+    return { scrollElement: activeScrollElement, direction: "down" };
+  }
+
+  const candidates = Array.from(
+    document.querySelectorAll<HTMLElement>("body *")
+  ).filter((element) => {
+    const style = window.getComputedStyle(element);
+    if (!["auto", "scroll", "overlay"].includes(style.overflowY)) {
+      return false;
+    }
+
+    if (
+      !isScrollable(element) ||
+      element.clientWidth < 100 ||
+      element.clientHeight < 100 ||
+      style.display === "none" ||
+      style.visibility === "hidden"
+    ) {
+      return false;
+    }
+
+    const rect = element.getBoundingClientRect();
+    return rect.width >= 100 && rect.height >= 100;
+  });
+
+  activeScrollElement =
+    candidates.sort(
+      (left, right) => getVisibleArea(right) - getVisibleArea(left)
+    )[0] ?? documentScrollElement;
+
+  return { scrollElement: activeScrollElement, direction: "down" };
+}
+
+function getVisibleArea(element: HTMLElement): number {
+  const rect = element.getBoundingClientRect();
+  const visibleWidth = Math.max(
+    0,
+    Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0)
+  );
+  const visibleHeight = Math.max(
+    0,
+    Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0)
+  );
+  return visibleWidth * visibleHeight;
 }
 
 function setAutomation(msg: AutoScrollerMessage): void {
@@ -99,16 +157,13 @@ function hasCompleted(resp: unknown): boolean {
 }
 
 function isScrollable(root: HTMLElement): boolean {
-  // Some pages rely on body scrolling; documentElement usually works, but be safe.
-  const docScrollable = document.documentElement.scrollHeight > document.documentElement.clientHeight;
-  const rootScrollable = root.scrollHeight > root.clientHeight;
-  return docScrollable || rootScrollable;
+  return root.scrollHeight > root.clientHeight + 1;
 }
 
-function atBottom(): boolean {
+function atBottom(root: HTMLElement): boolean {
   // Be tolerant to rounding.
   const epsilon = 2;
-  return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - epsilon;
+  return root.scrollTop + root.clientHeight >= root.scrollHeight - epsilon;
 }
 
 function normalizeVisibleText(t: unknown): string {
@@ -125,7 +180,8 @@ export function autoScroller(message: AutoScrollerMessage): void {
   runToken++;
   const myToken = runToken;
   remoteDebug('autoScroller: message received', message)
-  previousWindowScrollY = -1;
+  previousScrollTop = -1;
+  activeScrollElement = null;
   consecutiveRuntimeErrors = 0;
 
   setAutomation(message);
@@ -137,7 +193,6 @@ export function autoScroller(message: AutoScrollerMessage): void {
     state = STATE_ACTIVE;
     // Reset counters on new run
     screenCollectionCount = 0;
-    capturedHeight = window.scrollY || 0;
   } else {
     remoteDebug('autoScroller:hard stopped', message)
     state = STATE_STOPPED;
@@ -160,7 +215,6 @@ export function autoScroller(message: AutoScrollerMessage): void {
 
     const { scrollElement: root, direction } = getScrollDetailsByHostName();
     const clientHeight = root.clientHeight || document.documentElement.clientHeight;
-    const scrollHeight = root.scrollHeight || document.documentElement.scrollHeight;
     const scrollAmount = clientHeight;
 
     void (async () => {
@@ -201,6 +255,10 @@ export function autoScroller(message: AutoScrollerMessage): void {
         pageInfo: { ...(await getPageInfo()), automation, sequence: screenCollectionCount++ },
       });
 
+      if (myToken !== runToken || state !== STATE_ACTIVE) {
+        return;
+      }
+
       if (!hasCompleted(captureResp)) {
         state = STATE_STOPPED;
         await remoteDebug("Failed to save");
@@ -214,7 +272,7 @@ export function autoScroller(message: AutoScrollerMessage): void {
       }
 
       // Stop if we can’t scroll further
-      if (atBottom()) {
+      if (atBottom(root)) {
         state = STATE_STOPPED;
         await safeSendMessage({
           cmd: AUTO_COLLECT_SCROLLBAR_STOPPED,
@@ -225,8 +283,8 @@ export function autoScroller(message: AutoScrollerMessage): void {
       }
 
       // Detect stuck scroll position
-      if (previousWindowScrollY !== window.scrollY) {
-        previousWindowScrollY = window.scrollY;
+      if (previousScrollTop !== root.scrollTop) {
+        previousScrollTop = root.scrollTop;
       } else {
         await remoteDebug("Window not scrolling");
         state = STATE_STOPPED;
@@ -242,13 +300,13 @@ export function autoScroller(message: AutoScrollerMessage): void {
 
       // Scroll step
       if (direction === "down") {
-        capturedHeight += scrollAmount;
-        if (capturedHeight < scrollHeight) {
-          root.scrollTo({ top: capturedHeight, left: 0, behavior: "instant" as ScrollBehavior });
-        }
+        root.scrollTo({
+          top: Math.min(root.scrollTop + scrollAmount, root.scrollHeight),
+          left: 0,
+          behavior: "instant" as ScrollBehavior,
+        });
       } else {
-        capturedHeight = Math.max(0, capturedHeight - scrollAmount);
-        root.scrollTop = capturedHeight;
+        root.scrollTop = Math.max(0, root.scrollTop - scrollAmount);
       }
 
       // Stop if max screenshots reached

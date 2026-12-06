@@ -46,12 +46,26 @@ export class CaseManagementRecord implements CaseManagementData {
   }
 
   static async delete(id: string): Promise<void> {
+    await CaseManagementRecord.deleteMany([id]);
+  }
+
+  static async deleteMany(ids: string[]): Promise<void> {
+    const uniqueIds = Array.from(new Set(ids));
+    if (uniqueIds.includes(DEFAULT_CASE_MANAGEMENT_UUID)) {
+      throw new Error('The default case cannot be deleted.');
+    }
+    if (uniqueIds.length === 0) return;
+
     await db.transaction('rw', db.caseManagement, db.rapport, async () => {
+      const defaultCase = await db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID);
+      if (!defaultCase) {
+        throw new Error('The default case is missing from the database.');
+      }
       await db.rapport
         .where('caseManagementUuid')
-        .equals(id)
-        .modify({ caseManagementUuid: null });
-      await db.caseManagement.delete(id);
+        .anyOf(uniqueIds)
+        .modify({ caseManagementUuid: defaultCase.id });
+      await db.caseManagement.bulkDelete(uniqueIds);
     });
   }
 }

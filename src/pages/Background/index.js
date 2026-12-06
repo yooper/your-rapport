@@ -11,9 +11,16 @@ import {
   ACTIVATE_CAPTURE,
   AUTO_COLLECT_STARTING,
   BULK_AUTOMATION,
+  CAPTURE_VISIBLE_COMMENTS_PORT,
   CAPTURE_VISIBLE_TAB,
   NO_VISIBLE_TEXT,
-  ENQUEUE_BULK_AUTOMATION_URL, PAGE_INFO, UUID, AUTO_COLLECT_SCROLLBAR_STOPPED,
+  ENQUEUE_BULK_AUTOMATION_URL,
+  PAGE_INFO,
+  UUID,
+  AUTO_COLLECT_SCROLLBAR_STOPPED,
+  GET_JOB_QUEUE_SNAPSHOT,
+  START_SOCIAL_COMMENT_CAPTURE,
+  STOP_CAPTURE_SESSION,
 } from '../../services/constants';
 
 import { debug } from '../../services/logger_services';
@@ -43,6 +50,43 @@ export function getJobQueue(){
 }
 
 let _session = null;
+const socialCommentCapturePorts = new Map();
+
+async function stopCaptureOnTab(tabId) {
+  let commentsStopped = false;
+  const commentCapturePort = socialCommentCapturePorts.get(tabId);
+  if (commentCapturePort) {
+    try {
+      commentCapturePort.postMessage({ action: 'stop' });
+      commentsStopped = true;
+    } catch (error) {
+      await debug('Unable to stop comment capture', error);
+    }
+  }
+
+  let autoScrollStopped = false;
+  let autoScrollStopError = null;
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, {
+      cmd: STOP_CAPTURE_SESSION,
+    });
+    autoScrollStopped = response?.stopped === true;
+  } catch (error) {
+    await debug('Unable to stop autoscroll capture', error);
+    autoScrollStopError =
+      error instanceof Error ? error.message : String(error);
+  }
+
+  return {
+    completed: commentsStopped || autoScrollStopped || !autoScrollStopError,
+    stopped: commentsStopped || autoScrollStopped,
+    commentsStopped,
+    autoScrollStopped,
+    ...(autoScrollStopError && !commentsStopped
+      ? { error: autoScrollStopError }
+      : {}),
+  };
+}
 
 export function getSession(){
 
@@ -54,6 +98,7 @@ export function getSession(){
 let _commandLock = false;
 
 chrome.commands.onCommand.addListener(async(command) => {
+
 
   if(_commandLock){
     debug('Command lock on', {command});
@@ -95,6 +140,109 @@ chrome.commands.onCommand.addListener(async(command) => {
  * This functions as the public api that other parts of the app message with
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.cmd === GET_JOB_QUEUE_SNAPSHOT) {
+    sendResponse(getJobQueue().getSnapshot());
+    return false;
+  }
+
+  if (message.cmd === STOP_CAPTURE_SESSION) {
+    void (async () => {
+      try {
+        const activeTab = await getActiveTab();
+        if (activeTab?.id == null) {
+          throw new Error('No active browser tab is available.');
+        }
+        sendResponse(await stopCaptureOnTab(activeTab.id));
+      } catch (error) {
+        void debug('Unable to stop capture', error);
+        sendResponse({
+          completed: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (message.cmd === START_SOCIAL_COMMENT_CAPTURE) {
+    (async () => {
+      let activeTab;
+      let port;
+      try {
+        [activeTab] = await chrome.tabs.query({
+          active: true,
+          lastFocusedWindow: true,
+        });
+        if (activeTab?.id == null) {
+          throw new Error('No active browser tab is available.');
+        }
+        if (socialCommentCapturePorts.has(activeTab.id)) {
+          sendResponse({
+            started: false,
+            error: 'A comment capture session is already running in this tab.',
+          });
+          return;
+        }
+
+        port = chrome.tabs.connect(activeTab.id, {
+          name: CAPTURE_VISIBLE_COMMENTS_PORT,
+        });
+        let completed = false;
+        socialCommentCapturePorts.set(activeTab.id, port);
+
+        port.onMessage.addListener((captureMessage) => {
+          if (captureMessage.type === 'progress') return;
+
+          completed = true;
+          if (socialCommentCapturePorts.get(activeTab.id) === port) {
+            socialCommentCapturePorts.delete(activeTab.id);
+          }
+          if (captureMessage.type === 'error') {
+            void debug('Popup comment capture failed', captureMessage.error);
+          } else {
+            void debug('Popup comment capture completed', {
+              screenshotsCaptured: captureMessage.screenshotsCaptured,
+              commentsCaptured: captureMessage.commentsCaptured,
+              stopped: captureMessage.stopped,
+            });
+          }
+          port.disconnect();
+        });
+
+        port.onDisconnect.addListener(() => {
+          if (socialCommentCapturePorts.get(activeTab.id) === port) {
+            socialCommentCapturePorts.delete(activeTab.id);
+          }
+          if (!completed) {
+            void debug(
+              'Popup comment capture connection ended before completion',
+              chrome.runtime.lastError?.message
+            );
+          }
+        });
+
+        port.postMessage({ action: 'start' });
+        sendResponse({ started: true });
+      } catch (error) {
+        if (port) {
+          if (
+            activeTab?.id != null &&
+            socialCommentCapturePorts.get(activeTab.id) === port
+          ) {
+            socialCommentCapturePorts.delete(activeTab.id);
+          }
+          port.disconnect();
+        }
+        void debug('Unable to start popup comment capture', error);
+        sendResponse({
+          started: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    })();
+    return true;
+  }
+
   if(message.cmd === 'quickScan'){
     chrome.tabs.query({active: true, currentWindow: true}, function(tabs) {
       chrome.sidePanel.open({ tabId: tabs[0].id })
@@ -204,16 +352,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
    */
   else if (message.cmd === CAPTURE_VISIBLE_TAB) {
     (async () => {
-
-      await capture(sender.tab, message.pageInfo, message.pageInfo.automation?.isDeepSave ?? false, message.pageInfo.automation ?? null);
-      // update the screenshot count
-      if(message.pageInfo.automation){
-        const automation = message.pageInfo.automation;
-        const record = await db.bulkAutomation.get(automation.uuid);
-        record.screenShotsCollected = message.pageInfo.sequence;
-        await db.bulkAutomation.put(record);
+      try {
+        await capture(
+          sender.tab,
+          message.pageInfo,
+          message.pageInfo.automation?.isDeepSave ?? false,
+          message.pageInfo.automation ?? null
+        );
+        if (message.pageInfo.automation) {
+          const automation = message.pageInfo.automation;
+          const record = await db.bulkAutomation.get(automation.uuid);
+          record.screenShotsCollected = message.pageInfo.sequence;
+          await db.bulkAutomation.put(record);
+        }
+        sendResponse({ completed: true });
+      } catch (error) {
+        sendResponse({
+          completed: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        void debug('visible tab capture failed', error);
       }
-      sendResponse({ completed: true });
     })();
     return true;
   }

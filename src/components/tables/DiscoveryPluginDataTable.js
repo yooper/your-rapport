@@ -18,7 +18,7 @@ import { DiscoveryPlugin } from '../../models/schemas/DiscoveryPlugin';
 import { downloadJsonData } from '../../utilities/transformers';
 import UploadDataDialog from '../dialogs/UploadDataDialog';
 
-export default function DiscoveryPluginDataTable() {
+export default function DiscoveryPluginDataTable({ pluginType = '' }) {
   const [rows, setRows] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [pluginTypes, setPluginTypes] = useState([]);
@@ -47,8 +47,13 @@ export default function DiscoveryPluginDataTable() {
   useEffect(() => {
     async function fetchData() {
       setIsLoading(true);
-      setRows(await db.discoveryPlugin.toArray());
+      const records = await db.discoveryPlugin.toArray();
+      setRows(records);
       let allPluginTypes = [...new Set([...basePluginTypes])];
+      records.forEach((record) => {
+        if (record.pluginType) allPluginTypes.push(record.pluginType);
+      });
+      allPluginTypes = [...new Set(allPluginTypes)];
       allPluginTypes.sort();
       setPluginTypes(allPluginTypes);
       // only make the key name available, we don't need this value
@@ -337,6 +342,10 @@ export default function DiscoveryPluginDataTable() {
     },
   ];
 
+  const visibleRows = pluginType
+    ? rows.filter((record) => record.pluginType?.trim() === pluginType)
+    : rows;
+
   const options = {
     searchAlwaysOpen: true,
     onRowsDelete: async (records, data) => {
@@ -344,7 +353,7 @@ export default function DiscoveryPluginDataTable() {
       showLoader();
       const deleteRecords = [];
       for (const [idx, value] of Object.entries(records.lookup)) {
-        deleteRecords.push(rows[idx].uuid);
+        deleteRecords.push(visibleRows[idx].uuid);
       }
       await db.discoveryPlugin.bulkDelete(deleteRecords);
       setRows(await db.discoveryPlugin.toArray());
@@ -386,8 +395,12 @@ export default function DiscoveryPluginDataTable() {
     <Box sx={{ height: '100%', width: '100%' }}>
       {!isLoading && (
         <MUIDataTable
-          title={'Discovery Plugin Management'}
-          data={rows}
+          title={
+            pluginType
+              ? `Discovery Plugin Management - ${pluginType}`
+              : 'Discovery Plugin Management'
+          }
+          data={visibleRows}
           columns={columns}
           options={options}
         />

@@ -30,6 +30,7 @@ import { db } from '../models/db/dexieDb';
 import { CaseManagementRecord } from '../models/schemas/CaseManagement';
 import { Rapport } from '../models/schemas/Rapport';
 import { getUtcNow } from '../utilities/transformers';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../services/constants';
 
 const emptyForm = {
   name: '',
@@ -203,11 +204,11 @@ function CaseManagementWorkspace() {
     }
   };
 
-  const removeRapport = async (rapport) => {
+  const moveRapportToDefault = async (rapport) => {
     try {
       await Rapport.put({
         ...rapport,
-        caseManagementUuid: null,
+        caseManagementUuid: DEFAULT_CASE_MANAGEMENT_UUID,
         updatedOn: getUtcNow(),
       });
       await refreshData();
@@ -362,13 +363,15 @@ function CaseManagementWorkspace() {
                       <IconButton aria-label="Edit case" onClick={openEditCase}>
                         <EditOutlinedIcon />
                       </IconButton>
-                      <IconButton
-                        aria-label="Delete case"
-                        color="error"
-                        onClick={() => setDeleteOpen(true)}
-                      >
-                        <DeleteOutlineIcon />
-                      </IconButton>
+                      {selectedCase.id !== DEFAULT_CASE_MANAGEMENT_UUID && (
+                        <IconButton
+                          aria-label="Delete case"
+                          color="error"
+                          onClick={() => setDeleteOpen(true)}
+                        >
+                          <DeleteOutlineIcon />
+                        </IconButton>
+                      )}
                     </Stack>
                   </Stack>
 
@@ -424,13 +427,15 @@ function CaseManagementWorkspace() {
                                     {rapport.url}
                                   </Typography>
                                 </Box>
-                                <IconButton
-                                  aria-label="Remove capture from case"
-                                  title="Remove from case"
-                                  onClick={() => removeRapport(rapport)}
-                                >
-                                  <LinkOffIcon />
-                                </IconButton>
+                                {selectedCase.id !== DEFAULT_CASE_MANAGEMENT_UUID && (
+                                  <IconButton
+                                    aria-label="Move capture to Default case"
+                                    title="Move to Default case"
+                                    onClick={() => moveRapportToDefault(rapport)}
+                                  >
+                                    <LinkOffIcon />
+                                  </IconButton>
+                                )}
                               </Stack>
                             </CardContent>
                           </Card>
@@ -528,7 +533,7 @@ function CaseManagementWorkspace() {
         <DialogTitle>Delete this case?</DialogTitle>
         <DialogContent>
           <Typography>
-            "{selectedCase?.name}" will be deleted. Its captures will remain in your collection but will no longer be assigned to a case.
+            "{selectedCase?.name}" will be deleted. Its captures will be moved to the Default case.
           </Typography>
         </DialogContent>
         <DialogActions>

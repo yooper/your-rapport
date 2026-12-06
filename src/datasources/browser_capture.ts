@@ -17,42 +17,66 @@ import { sleep } from '../utilities/loaders';
 
 let _lastRapport: Rapport|null = null;
 let _captureProcessing: boolean = false;
-let _queue: any = []
+type CaptureRequest = {
+  tab: chrome.tabs.Tab;
+  pageInfo: any;
+  deepSave: boolean;
+  bulkAutomation: BulkAutomationUrl | null;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+};
+let _queue: CaptureRequest[] = [];
 
-export async function capture(
+export function capture(
   tab: chrome.tabs.Tab,
   pageInfo: any = {},
   deepSave = false,
   bulkAutomation: BulkAutomationUrl | null = null
 ): Promise<void> {
+  const capturePromise = new Promise<void>((resolve, reject) => {
+    _queue.push({ tab, pageInfo, deepSave, bulkAutomation, resolve, reject });
+  });
+  void processCaptureQueue();
+  return capturePromise;
+}
 
-  _queue.push({tab, pageInfo, deepSave, bulkAutomation});
-
-  if(_captureProcessing){
-    return;
-  }
-  await initExtensionPage();
+async function processCaptureQueue(): Promise<void> {
+  if (_captureProcessing) return;
   _captureProcessing = true;
-  let current:any = null
-  do{
-    const current = _queue.shift()
-    ExtensionPin.setDefaultSaved(current.tab);
 
-    try {
-      // call the get active tab in _capture
-      await _capture(current.tab, current.pageInfo, current.deepSave, current.bulkAutomation);
-      ExtensionPin.setDefaultSaved(current.tab);
-    }
-    catch (err) {
-      await debug('capture:error', {pageInfo: current.pageInfo, deepSave: current.deepSave, bulkAutomation: current.bulkAutomation})
-
-    }
-    finally {
-      if(_queue.length === 0){
-        _captureProcessing = false;
+  try {
+    await initExtensionPage();
+    while (_queue.length > 0) {
+      const current = _queue.shift()!;
+      try {
+        ExtensionPin.setDefaultSaved(current.tab);
+        await _capture(
+          current.tab,
+          current.pageInfo,
+          current.deepSave,
+          current.bulkAutomation
+        );
+        ExtensionPin.setDefaultSaved(current.tab);
+        current.resolve();
+      } catch (error) {
+        current.reject(error);
+        await debug('capture:error', {
+          pageInfo: current.pageInfo,
+          deepSave: current.deepSave,
+          bulkAutomation: current.bulkAutomation,
+          error,
+        });
       }
     }
-  } while(_captureProcessing);
+  } catch (error) {
+    while (_queue.length > 0) {
+      _queue.shift()!.reject(error);
+    }
+    void debug('capture:queue_error', error);
+  } finally {
+    _captureProcessing = false;
+    if (_queue.length > 0) void processCaptureQueue();
+  }
 }
 
 /**
@@ -158,6 +182,7 @@ async function _capture(
   }
   catch (error: any) {
     await debug('capture:error_caught');
+    throw error;
   }
   finally {
     setTimeout(() => {
