@@ -31,6 +31,7 @@ export class Tag implements INameOnly {
       record.tags = records.tags?.filter((tag) => !names.includes(tag.name));
     }
     await db.rapport.bulkPut(records);
+    
     const configuration = await Configuration.getConfiguration();
     configuration.updatedOn = getUtcNow();
     await Configuration.setConfiguration(configuration);

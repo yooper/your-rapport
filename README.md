@@ -116,7 +116,7 @@ online content within the Chrome extension.
       * [Submit Form](https://github.com/yooper/your-rapport/wiki/Submit-Form)
       * [Foreground Runner](https://github.com/yooper/your-rapport/wiki/Foreground-Runner)
       * [Background Runner](https://github.com/yooper/your-rapport/wiki/Background-Runner)
-  * [Case Management](https://github.com/yooper/your-rapport/wiki/Case-Management) (Not Available, yet)
+  * [Case Management](https://github.com/yooper/your-rapport/wiki/Case-Management) (Available from Dashboard; create and tag cases, filter captures by case name or tag, and select the active case in the side panel.)
     * [Create](https://github.com/yooper/your-rapport/wiki/Case-Create)
     * [Update](https://github.com/yooper/your-rapport/wiki/Case-Update)
     * [Delete](https://github.com/yooper/your-rapport/wiki/Case-Delete)

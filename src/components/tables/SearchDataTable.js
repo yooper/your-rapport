@@ -23,7 +23,6 @@ import AddTagsFormDialog from '../dialogs/search_dashboard/AddTagsFormDialog';
 import { applyBackgroundJobs, getIntegratedPlugins } from '../../services/discovery_plugin_services';
 import JsonAttributeViewerDialog from '../dialogs/JsonAttributeViewerDialog';
 import IconButton from '@mui/material/IconButton';
-import AttachmentIcon from '@mui/icons-material/Attachment';
 import GenericTableDialog from '../dialogs/GenericTableDialog';
 import SelectorFormDialogV2 from '../dialogs/SelectorFormDialogV2';
 import { Artifact } from '../../models/schemas/Artifact';
@@ -35,6 +34,7 @@ export default function SearchDataTable(props) {
   const [selectors, setSelectors] = useState(null);
   const [tags, setTags] = useState([]);
   const [discoveryPlugins, setDiscoveryPlugins] = useState(null);
+  const [caseManagementRecords, setCaseManagementRecords] = useState([]);
   let lastModified = localStorage.getItem('lastModified') ? parseInt(localStorage.getItem('lastModified')) : getUtcNow();
   const attachmentHeaders = ['view', 'download', 'uuid', 'mimeType', 'size', 'url', 'hash'];
 
@@ -50,6 +50,7 @@ export default function SearchDataTable(props) {
       setSelectors(await db.selector.toArray());
       setTags(await db.tag.toArray());
       setDiscoveryPlugins((await db.discoveryPlugin.toArray()) ?? []);
+      setCaseManagementRecords(await db.caseManagement.orderBy('name').toArray());
       const rapports = await db.rapport.orderBy('updatedOn').reverse().toArray();
       const elapsed = performance.now() - start;
       debug(`Finished after ${Math.max(elapsed).toFixed(0)}ms`);
@@ -85,6 +86,22 @@ export default function SearchDataTable(props) {
   const refreshRows = async() =>{
     fetchData();
   }
+
+  const caseManagementNames = new Map(
+    caseManagementRecords.map((record) => [record.id, record.name])
+  );
+  const caseManagementRecordsById = new Map(
+    caseManagementRecords.map((record) => [record.id, record])
+  );
+  const caseManagementFilterNames = Array.from(
+    new Set([
+      ...caseManagementRecords.map((record) => `Case: ${record.name}`),
+      ...caseManagementRecords.flatMap((record) =>
+        (record.tags ?? []).map((tag) => `Tag: ${tag}`)
+      ),
+      'Unassigned',
+    ])
+  );
 
   const columns = [
     {
@@ -298,6 +315,35 @@ export default function SearchDataTable(props) {
       },
     },
     {
+      name: 'caseManagementUuid',
+      label: 'CASE MANAGEMENT',
+      options: {
+        filterType: 'multiselect',
+        filter: true,
+        sort: false,
+        searchable: true,
+        filterOptions: {
+          names: caseManagementFilterNames,
+          logic: (caseUuid, filters) => {
+            const caseRecord = caseManagementRecordsById.get(caseUuid);
+            return !filters.some((filter) => {
+              if (filter === 'Unassigned') return !caseRecord;
+              if (!caseRecord) return false;
+              if (filter.startsWith('Case: ')) {
+                return caseRecord.name === filter.slice(6);
+              }
+              if (filter.startsWith('Tag: ')) {
+                return caseRecord.tags?.includes(filter.slice(5)) ?? false;
+              }
+              return false;
+            });
+          },
+        },
+        customBodyRender: (caseUuid) =>
+          caseManagementNames.get(caseUuid) || 'Unassigned',
+      },
+    },
+    {
       name: 'selectors',
       label: 'SELECTORS',
       options: {
@@ -485,7 +531,6 @@ export default function SearchDataTable(props) {
       'length',
       'attributes',
       'tags',
-      'caseManagementUuid',
       'createdOnLocalTime',
     ].map((fieldName) => {
       return {
@@ -602,20 +647,15 @@ export default function SearchDataTable(props) {
     },
     print: false,
     customSearch: (searchQuery, currentRow, columns) => {
-      let isFound = false;
-      columns.forEach((col, i) => {
-        if (
-          col.searchable &&
-          currentRow[i] != null &&
-          currentRow[i]
-            .toString()
-            .toLowerCase()
-            .includes(searchQuery.toLowerCase())
-        ) {
-          isFound = true;
-        }
+      const query = searchQuery.toLowerCase();
+      return columns.some((col, i) => {
+        if (!col.searchable || currentRow[i] == null) return false;
+        const searchableValue =
+          col.name === 'caseManagementUuid'
+            ? caseManagementNames.get(currentRow[i]) ?? ''
+            : currentRow[i].toString();
+        return searchableValue.toLowerCase().includes(query);
       });
-      return isFound;
     },
     customToolbar: () => {
       return (

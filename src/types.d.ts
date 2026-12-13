@@ -68,7 +68,7 @@ export interface IRapport
   uuid: string;
   screenshot?: string | null;
   accessed: number;
-  caseManagementUuid: string;
+  caseManagementUuid: string | null;
   isImportant: boolean;
   isValidatedSource: boolean;
   note?: string | null;
@@ -98,6 +98,9 @@ export type CaseManagement = ICreatedBy &
     updatedOn?: Date;
     profileName?: string;
     profileImage?: string;
+    tags?: string[];
+    status?: 'open' | 'closed';
+    priority?: 'low' | 'medium' | 'high';
     attributes?: Record<string, any>;
   };
 
@@ -290,6 +293,38 @@ export interface PageInfo {
   tab: number | null;
   automation: IBulkAutomationRecord | null,
   sequence: number
+  socialCommentCapture?: SocialCommentCapture;
+}
+
+export type SocialCommentPlatform =
+  | 'facebook'
+  | 'youtube'
+  | 'reddit'
+  | 'tiktok'
+  | 'x'
+  | 'instagram'
+  | 'linkedin'
+  | 'telegram'
+  | 'discord';
+
+export interface SocialCommentSnapshot {
+  id: string;
+  parentCommentId: string | null;
+  authorName: string | null;
+  authorUrl: string | null;
+  text: string;
+  timestamp: string | null;
+  reactions: number | null;
+  rawHtml: string;
+}
+
+export interface SocialCommentCapture {
+  platform: SocialCommentPlatform;
+  postUrl: string;
+  capturedAt: number;
+  expandedControlCount: number;
+  expansionLimitReached: boolean;
+  comments: SocialCommentSnapshot[];
 }
 
 export interface IBulkAutomationRecord {

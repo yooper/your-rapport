@@ -1,4 +1,7 @@
-import { CONFIGURATION } from '../../services/constants';
+import {
+  CONFIGURATION,
+  DEFAULT_CASE_MANAGEMENT_UUID,
+} from '../../services/constants';
 import { getUtcNow } from '../../utilities/transformers';
 import { debug } from '../../services/logger_services';
 
@@ -25,6 +28,8 @@ export interface IConfiguration {
   syncBackgroundArtifactResolution: 'highRes' | 'lowRes' | string;
   geminiModelEnabled: boolean;
   geminiModelDownloaded: boolean;
+  activeCaseManagementUuid?: string | null;
+  activeCaseManagementInitialized?: boolean;
   // Allow future unknown keys without breaking
   [key: string]: unknown;
 }
@@ -56,7 +61,9 @@ export class Configuration {
       // END
       // gemini related info
       geminiModelEnabled: false,
-      geminiModelDownloaded: false
+      geminiModelDownloaded: false,
+      activeCaseManagementUuid: DEFAULT_CASE_MANAGEMENT_UUID,
+      activeCaseManagementInitialized: true,
     };
   }
 

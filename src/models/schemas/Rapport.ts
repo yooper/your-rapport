@@ -15,6 +15,9 @@ import { Configuration } from './Configuration';
 import BulkAutomationUrl from './BulkAutomationUrl';
 import { Selector } from './Selector';
 import { Tag } from './Tag';
+import { SocialComment } from './SocialComment';
+import type { SocialCommentCapture } from '../../types';
+import { DEFAULT_CASE_MANAGEMENT_UUID } from '../../services/constants';
 
 /**
  * If you have a real Tab type from chrome, prefer that:
@@ -28,12 +31,14 @@ export interface PageInfo {
   title?: string | null;
   text?: string | null; // full-page text (deep save)
   visibleText?: string | null; // visible text (normal save)
+  socialCommentCapture?: SocialCommentCapture;
 }
 
 export type Relevance = "low" | "medium" | "high";
 
 export interface RapportAttributes {
   tab?: ChromeTabLike;
+  socialCommentCapture?: SocialCommentCapture;
   // you can extend this later with capture metadata, timing, etc.
   [k: string]: unknown;
 }
@@ -134,17 +139,29 @@ export class Rapport {
   ): Promise<Rapport> {
     const uuid = crypto.randomUUID();
     const createdOn = getUtcNow();
-    const hash = await sha256(screenshotBase64);
+    const hashInput = pageInfo.socialCommentCapture
+      ? `${screenshotBase64}${JSON.stringify(pageInfo.socialCommentCapture.comments)}`
+      : screenshotBase64;
+    const hash = await sha256(hashInput);
 
     const domain = Rapport.safeHostname(pageInfo.url);
 
+    const commentText = pageInfo.socialCommentCapture?.comments
+      .map((comment) => `${comment.authorName ?? ''} ${comment.text}`)
+      .join(' ') ?? '';
     const combinedText =
       `${(pageInfo.title ?? "").toLowerCase()} ` +
-      Rapport.getText(pageInfo, deepSave);
+      `${Rapport.getText(pageInfo, deepSave)} ${commentText}`.toLowerCase();
 
     const matchedSelectors = findAllMatches(combinedText, selectors, 1);
     const tags: Tag[] = []
     matchedSelectors.forEach((s => { tags.concat(s.tags)}));
+    if (pageInfo.socialCommentCapture) {
+      tags.push(
+        new Tag('social-comments'),
+        new Tag(`social-comments-${pageInfo.socialCommentCapture.platform}`)
+      );
+    }
 
     return new Rapport({
       uuid,
@@ -160,10 +177,15 @@ export class Rapport {
       createdBy: "TODO-CREATE", // Requires auth system
       updatedBy: "TODO-UPDATE", // Requires auth system
       length: screenshotBase64?.length ?? 0,
-      attributes: { tab },
+      attributes: {
+        tab,
+        ...(pageInfo.socialCommentCapture
+          ? { socialCommentCapture: pageInfo.socialCommentCapture }
+          : {}),
+      },
       selectors: matchedSelectors,
       tags: tags,
-      caseManagementUuid: "30583002-f730-4383-bf28-fdd8aadcf387",
+      caseManagementUuid: await Rapport.getActiveCaseManagementUuid(),
       note: null,
       isImportant: false,
       relevance: "low",
@@ -180,11 +202,30 @@ export class Rapport {
    */
   static async add(rapport: Rapport)
   {
-    await db.rapport.add(rapport);
+    const storedRapport = await db.transaction(
+      'rw',
+      db.rapport,
+      db.caseManagement,
+      db.socialComment,
+      async () => {
+        const rapportWithCase = await Rapport.ensureCaseAssignment(rapport);
+        await db.rapport.add(rapportWithCase);
+
+        const capture = rapportWithCase.attributes.socialCommentCapture;
+        if (capture?.comments.length) {
+          await db.socialComment.bulkAdd(
+            capture.comments.map((comment) =>
+              SocialComment.fromSnapshot(comment, capture.platform, rapportWithCase.uuid)
+            )
+          );
+        }
+        return rapportWithCase;
+      }
+    );
     // Queue up the background jobs (fire-and-forget; log when done)
-    applyBackgroundJobs(rapport, 'create').then(() => {
-      debug('background job completed', rapport);
-      Rapport.sync(rapport);
+    applyBackgroundJobs(storedRapport, 'create').then(() => {
+      debug('background job completed', storedRapport);
+      Rapport.sync(storedRapport);
     });
   }
 
@@ -195,12 +236,36 @@ export class Rapport {
   static async put(rapport: Rapport)
   {
     // TODO: there is a bug with duplication,
-    await db.rapport.put(rapport)
+    const storedRapport = await db.transaction(
+      'rw',
+      db.rapport,
+      db.caseManagement,
+      async () => {
+        const rapportWithCase = await Rapport.ensureCaseAssignment(rapport);
+        await db.rapport.put(rapportWithCase);
+        return rapportWithCase;
+      }
+    );
     // Queue up the background jobs (fire-and-forget; log when done)
-    applyBackgroundJobs(rapport, 'update').then(() => {
-      debug('background job completed', rapport);
-      Rapport.sync(rapport);
+    applyBackgroundJobs(storedRapport, 'update').then(() => {
+      debug('background job completed', storedRapport);
+      Rapport.sync(storedRapport);
     });
+  }
+
+  private static async ensureCaseAssignment(rapport: Rapport): Promise<Rapport> {
+    if (
+      rapport.caseManagementUuid &&
+      (await db.caseManagement.get(rapport.caseManagementUuid))
+    ) {
+      return rapport;
+    }
+
+    const defaultCase = await db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID);
+    if (!defaultCase) {
+      throw new Error('The default case is missing from the database.');
+    }
+    return { ...rapport, caseManagementUuid: defaultCase.id };
   }
 
   /**
@@ -274,7 +339,7 @@ export class Rapport {
       attributes: {},
       selectors: [],
       tags: [],
-      caseManagementUuid: "30583002-f730-4383-bf28-fdd8aadcf387",
+      caseManagementUuid: await Rapport.getActiveCaseManagementUuid(),
       note: null,
       isImportant: false,
       relevance: "low",
@@ -310,5 +375,20 @@ export class Rapport {
       // Avoid throwing in capture flows; keep something stable.
       return "";
     }
+  }
+
+  private static async getActiveCaseManagementUuid(): Promise<string> {
+    const configuration = await Configuration.getConfiguration();
+    const activeCaseUuid = configuration.activeCaseManagementUuid;
+    if (typeof activeCaseUuid === 'string') {
+      const activeCase = await db.caseManagement.get(activeCaseUuid);
+      if (activeCase) return activeCase.id;
+    }
+
+    const defaultCase = await db.caseManagement.get(DEFAULT_CASE_MANAGEMENT_UUID);
+    if (!defaultCase) {
+      throw new Error('The default case is missing from the database.');
+    }
+    return defaultCase.id;
   }
 }

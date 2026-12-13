@@ -14,7 +14,6 @@ import {
   Typography,
   Link, Tooltip, FormGroup, InputAdornment,
 } from '@mui/material';
-
 import { hideLoader, showLoader } from "../../utilities/loaders";
 import * as cheerio from 'cheerio';
 import { ExtractContext, IExtractedData, MetaTagRecord, PageInfo, PreExistingFilter, Selector } from '../../types';
