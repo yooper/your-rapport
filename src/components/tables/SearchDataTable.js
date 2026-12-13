@@ -23,7 +23,6 @@ import AddTagsFormDialog from '../dialogs/search_dashboard/AddTagsFormDialog';
 import { applyBackgroundJobs, getIntegratedPlugins } from '../../services/discovery_plugin_services';
 import JsonAttributeViewerDialog from '../dialogs/JsonAttributeViewerDialog';
 import IconButton from '@mui/material/IconButton';
-import AttachmentIcon from '@mui/icons-material/Attachment';
 import GenericTableDialog from '../dialogs/GenericTableDialog';
 import SelectorFormDialogV2 from '../dialogs/SelectorFormDialogV2';
 import { Artifact } from '../../models/schemas/Artifact';

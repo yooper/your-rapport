@@ -10,6 +10,7 @@ import {
 } from "../../../services/constants";
 import { getPageInfo } from "../index";
 import { debug } from "../../../services/logger_services";
+import { getScrollElement, isScrollable } from "./scrolling";
 
 /** Local state machine */
 const STATE_STOPPED = "stopped" as const;
@@ -69,59 +70,8 @@ function isObject(v: unknown): v is AnyRecord {
 }
 
 function getScrollDetailsByHostName(): { scrollElement: HTMLElement; direction: Direction } {
-  const documentScrollElement =
-    (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
-
-  if (isScrollable(documentScrollElement)) {
-    activeScrollElement = documentScrollElement;
-    return { scrollElement: documentScrollElement, direction: "down" };
-  }
-
-  if (activeScrollElement?.isConnected && isScrollable(activeScrollElement)) {
-    return { scrollElement: activeScrollElement, direction: "down" };
-  }
-
-  const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>("body *")
-  ).filter((element) => {
-    const style = window.getComputedStyle(element);
-    if (!["auto", "scroll", "overlay"].includes(style.overflowY)) {
-      return false;
-    }
-
-    if (
-      !isScrollable(element) ||
-      element.clientWidth < 100 ||
-      element.clientHeight < 100 ||
-      style.display === "none" ||
-      style.visibility === "hidden"
-    ) {
-      return false;
-    }
-
-    const rect = element.getBoundingClientRect();
-    return rect.width >= 100 && rect.height >= 100;
-  });
-
-  activeScrollElement =
-    candidates.sort(
-      (left, right) => getVisibleArea(right) - getVisibleArea(left)
-    )[0] ?? documentScrollElement;
-
+  activeScrollElement = getScrollElement(activeScrollElement);
   return { scrollElement: activeScrollElement, direction: "down" };
-}
-
-function getVisibleArea(element: HTMLElement): number {
-  const rect = element.getBoundingClientRect();
-  const visibleWidth = Math.max(
-    0,
-    Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0)
-  );
-  const visibleHeight = Math.max(
-    0,
-    Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0)
-  );
-  return visibleWidth * visibleHeight;
 }
 
 function setAutomation(msg: AutoScrollerMessage): void {
@@ -154,10 +104,6 @@ async function safeSendMessage<T = unknown>(payload: AnyRecord): Promise<T | nul
 
 function hasCompleted(resp: unknown): boolean {
   return isObject(resp) && "completed" in resp;
-}
-
-function isScrollable(root: HTMLElement): boolean {
-  return root.scrollHeight > root.clientHeight + 1;
 }
 
 function atBottom(root: HTMLElement): boolean {

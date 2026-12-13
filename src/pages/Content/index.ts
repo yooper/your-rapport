@@ -14,6 +14,7 @@ import {
   CAPTURE_VISIBLE_COMMENTS,
   CAPTURE_VISIBLE_COMMENTS_PORT,
   CAPTURE_VISIBLE_TAB,
+  PING_CONTENT_SCRIPT,
   PAGE_INFO,
   PAGE_INITIALIZED,
   STOP_CAPTURE_SESSION,
@@ -22,10 +23,13 @@ import { getVisibleText } from './modules/visibleElements';
 import { IBulkAutomationRecord, PageInfo } from '../../types';
 import { debug } from '../../services/logger_services';
 import { autoScroller, stopAutoScroller } from './modules/autoScroller';
+import { getScrollElement } from './modules/scrolling';
 import {
   captureVisibleSocialComments,
   expandVisibleSocialComments,
+  isSocialCommentCaptureTarget,
 } from './modules/socialComments';
+import { getSocialCommentPlatform } from './modules/socialCommentPlatforms';
 
 
 export const pageUuid: string = crypto.randomUUID();
@@ -99,18 +103,21 @@ interface SocialCommentCaptureSummary {
 const COMMENT_CAPTURE_SCROLL_SETTLE_MS = 850;
 const COMMENT_CAPTURE_BOTTOM_SETTLE_MS = 1_200;
 
-function getScrollMetrics() {
-  const scroller = document.scrollingElement ?? document.documentElement;
-  const viewportHeight = window.innerHeight;
-  const scrollHeight = Math.max(
-    scroller.scrollHeight,
-    document.body?.scrollHeight ?? 0
-  );
+function getScrollMetrics(scroller: HTMLElement) {
+  const documentScrollElement =
+    document.scrollingElement ?? document.documentElement;
+  const viewportHeight =
+    scroller === documentScrollElement
+      ? window.innerHeight
+      : scroller.clientHeight || window.innerHeight;
+  const scrollHeight = scroller === documentScrollElement
+    ? Math.max(scroller.scrollHeight, document.body?.scrollHeight ?? 0)
+    : scroller.scrollHeight;
   return {
-    scrollY: window.scrollY,
+    scrollTop: scroller.scrollTop,
     viewportHeight,
     scrollHeight,
-    maxScrollY: Math.max(0, scrollHeight - viewportHeight),
+    maxScrollTop: Math.max(0, scrollHeight - viewportHeight),
   };
 }
 
@@ -125,8 +132,15 @@ async function captureSocialCommentsThroughPage(
 ): Promise<SocialCommentCaptureSummary> {
   let screenshotsCaptured = 0;
   let commentsCaptured = 0;
+  let viewportCount = 0;
+  let activeScroller: HTMLElement | null = null;
+  const platform = getSocialCommentPlatform(url);
+  if (!isSocialCommentCaptureTarget(url)) {
+    throw new Error('Open a supported social post or reel before starting comment capture.');
+  }
 
   while (!shouldStop()) {
+    viewportCount += 1;
     let expandedControlCount = 0;
     let expansion = await expandVisibleSocialComments(url);
 
@@ -135,7 +149,7 @@ async function captureSocialCommentsThroughPage(
       report({
         type: 'progress',
         phase: 'expanding',
-        screen: screenshotsCaptured + 1,
+        screen: viewportCount,
         screenshotsCaptured,
         commentsCaptured,
       });
@@ -158,67 +172,76 @@ async function captureSocialCommentsThroughPage(
       throw new Error('The current page is not supported for comment capture.');
     }
 
-    report({
-      type: 'progress',
-      phase: 'capturing',
-      screen: screenshotsCaptured + 1,
-      screenshotsCaptured,
-      commentsCaptured,
-    });
+    if (platform !== 'facebook' || socialCommentCapture.comments.length > 0) {
+      report({
+        type: 'progress',
+        phase: 'capturing',
+        screen: viewportCount,
+        screenshotsCaptured,
+        commentsCaptured,
+      });
 
-    const response = await chrome.runtime.sendMessage({
-      cmd: CAPTURE_VISIBLE_TAB,
-      pageInfo: {
-        ...getPageInfo(),
-        socialCommentCapture,
-        sequence: screenshotsCaptured,
-      },
-    });
-    if (!response?.completed) {
-      throw new Error(response?.error ?? 'The viewport screenshot could not be saved.');
+      const response = await chrome.runtime.sendMessage({
+        cmd: CAPTURE_VISIBLE_TAB,
+        pageInfo: {
+          ...getPageInfo(),
+          socialCommentCapture,
+          sequence: screenshotsCaptured,
+        },
+      });
+      if (!response?.completed) {
+        throw new Error(response?.error ?? 'The viewport screenshot could not be saved.');
+      }
+
+      screenshotsCaptured += 1;
+      commentsCaptured += socialCommentCapture.comments.length;
     }
 
-    screenshotsCaptured += 1;
-    commentsCaptured += socialCommentCapture.comments.length;
     report({
       type: 'progress',
       phase: 'scrolling',
-      screen: screenshotsCaptured,
+      screen: viewportCount,
       screenshotsCaptured,
       commentsCaptured,
     });
 
-    const beforeScroll = getScrollMetrics();
-    let nextScrollY = Math.min(
-      beforeScroll.scrollY + beforeScroll.viewportHeight,
-      beforeScroll.maxScrollY
+    const scroller = getScrollElement(activeScroller, platform === 'facebook');
+    activeScroller = scroller;
+    const beforeScroll = getScrollMetrics(scroller);
+    let nextScrollTop = Math.min(
+      beforeScroll.scrollTop + beforeScroll.viewportHeight,
+      beforeScroll.maxScrollTop
     );
 
-    if (nextScrollY <= beforeScroll.scrollY + 1) {
+    if (nextScrollTop <= beforeScroll.scrollTop + 1) {
       await waitForPageScroll(COMMENT_CAPTURE_BOTTOM_SETTLE_MS);
       if (shouldStop()) break;
 
-      const afterSettle = getScrollMetrics();
+      const afterSettle = getScrollMetrics(scroller);
       if (
-        afterSettle.maxScrollY <= beforeScroll.scrollY + 1 &&
+        afterSettle.maxScrollTop <= beforeScroll.scrollTop + 1 &&
         afterSettle.scrollHeight <= beforeScroll.scrollHeight + 1
       ) {
         break;
       }
-      nextScrollY = Math.min(
-        beforeScroll.scrollY + beforeScroll.viewportHeight,
-        afterSettle.maxScrollY
+      nextScrollTop = Math.min(
+        beforeScroll.scrollTop + beforeScroll.viewportHeight,
+        afterSettle.maxScrollTop
       );
     }
 
-    if (nextScrollY > beforeScroll.scrollY + 1) {
-      window.scrollTo({
-        top: nextScrollY,
+    if (nextScrollTop > beforeScroll.scrollTop + 1) {
+      scroller.scrollTo({
+        top: nextScrollTop,
         left: 0,
         behavior: 'instant' as ScrollBehavior,
       });
       await waitForPageScroll(COMMENT_CAPTURE_SCROLL_SETTLE_MS);
     }
+  }
+
+  if (platform === 'facebook' && commentsCaptured === 0 && !shouldStop()) {
+    throw new Error('No comments were found on this Facebook post or reel.');
   }
 
   return {
@@ -238,6 +261,10 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
   setAutomation(msg);
   setTab(msg);
   switch(msg.cmd){
+    case PING_CONTENT_SCRIPT: {
+      sendResponse({ ready: true });
+      return false;
+    }
     case CAPTURE_VISIBLE_COMMENTS: {
       void (async () => {
         try {

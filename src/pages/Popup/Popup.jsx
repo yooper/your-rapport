@@ -54,6 +54,19 @@ export default function Popup() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    chrome.runtime
+      .sendMessage({ cmd: STOP_CAPTURE_SESSION })
+      .then((response) => {
+        if (!response?.completed) {
+          void debug('Unable to stop capture when popup opened', response?.error);
+        }
+      })
+      .catch((error) => {
+        void debug('Unable to stop capture when popup opened', error);
+      });
+  }, []);
+
+  useEffect(() => {
     async function fetchData() {
       setIsLoading(true);
       showLoader();

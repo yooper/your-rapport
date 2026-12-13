@@ -16,6 +16,7 @@ import {
   NO_VISIBLE_TEXT,
   ENQUEUE_BULK_AUTOMATION_URL,
   PAGE_INFO,
+  PING_CONTENT_SCRIPT,
   UUID,
   AUTO_COLLECT_SCROLLBAR_STOPPED,
   GET_JOB_QUEUE_SNAPSHOT,
@@ -51,6 +52,33 @@ export function getJobQueue(){
 
 let _session = null;
 const socialCommentCapturePorts = new Map();
+
+async function ensureContentScript(tabId) {
+  try {
+    const response = await chrome.tabs.sendMessage(tabId, {
+      cmd: PING_CONTENT_SCRIPT,
+    });
+    if (response?.ready) return;
+    throw new Error('The active page content script did not respond to its readiness check.');
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    if (!errorMessage.includes('Receiving end does not exist')) {
+      throw error;
+    }
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['contentScript.bundle.js'],
+  });
+
+  const response = await chrome.tabs.sendMessage(tabId, {
+    cmd: PING_CONTENT_SCRIPT,
+  });
+  if (!response?.ready) {
+    throw new Error('The active page content script could not be initialized.');
+  }
+}
 
 async function stopCaptureOnTab(tabId) {
   let commentsStopped = false;
@@ -102,11 +130,23 @@ chrome.commands.onCommand.addListener(async(command) => {
 
   if(_commandLock){
     debug('Command lock on', {command});
+    const activeTab = await getActiveTab();
+    if (activeTab?.id != null) {
+      await stopCaptureOnTab(activeTab.id);
+    }
     return;
   }
   _commandLock = true
   // resolves multiple commands sent via keyboard
   setTimeout(() => _commandLock = false, 750);
+
+  const activeTab = await getActiveTab();
+  const captureStopResult =
+    activeTab?.id == null ? null : await stopCaptureOnTab(activeTab.id);
+
+  if (command === 'initAutoScroll' && captureStopResult?.stopped) {
+    return;
+  }
 
   // This has to be done this way because of way Chrome determines gestures correctly
   if(command === 'initScanPage'){
@@ -116,7 +156,10 @@ chrome.commands.onCommand.addListener(async(command) => {
     return;
   }
   await debug(`Command ${command} received`)
-  const activeTab = await getActiveTab()
+  if (!activeTab) {
+    await debug('No active browser tab is available for command', { command });
+    return;
+  }
   const pageInfo = await getActivePageInfo(activeTab);
   
   switch (command) {
@@ -184,6 +227,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
 
+        await ensureContentScript(activeTab.id);
         port = chrome.tabs.connect(activeTab.id, {
           name: CAPTURE_VISIBLE_COMMENTS_PORT,
         });

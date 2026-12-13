@@ -35,10 +35,27 @@ export function getSocialCommentPlatform(url: string): SocialCommentPlatform | n
 export function isSocialCommentCapturePage(url: string): boolean {
   const platform = getSocialCommentPlatform(url);
   if (!platform) return false;
-  if (platform !== 'x') return true;
 
   try {
-    return /\/status\/[^/]+/.test(new URL(url).pathname);
+    const parsedUrl = new URL(url);
+    if (platform === 'facebook') {
+      const pathSegments = parsedUrl.pathname
+        .split('/')
+        .filter(Boolean)
+        .map((segment) => segment.toLowerCase());
+      const contentRoutes = ['reel', 'reels', 'posts', 'permalink', 'videos'];
+      const hasContentRoute = contentRoutes.some((route) => {
+        const index = pathSegments.indexOf(route);
+        return index >= 0 && Boolean(pathSegments[index + 1]);
+      });
+      return hasContentRoute ||
+        (parsedUrl.pathname.replace(/\/$/, '') === '/watch' &&
+          Boolean(parsedUrl.searchParams.get('v'))) ||
+        (parsedUrl.pathname.endsWith('.php') &&
+          Boolean(parsedUrl.searchParams.get('story_fbid')));
+    }
+
+    return platform !== 'x' || /\/status\/[^/]+/.test(parsedUrl.pathname);
   } catch {
     return false;
   }

@@ -6,6 +6,11 @@ import {
 
 test('identifies supported social hosts without accepting lookalike domains', () => {
   expect(getSocialCommentPlatform('https://www.facebook.com/post/1')).toBe('facebook');
+  expect(isSocialCommentCapturePage('https://www.facebook.com/reel/1747561996430778/')).toBe(true);
+  expect(isSocialCommentCapturePage('https://www.facebook.com/numberartist/videos/1764495010926874/')).toBe(true);
+  expect(isSocialCommentCapturePage('https://www.facebook.com/EspirituChicano/posts/pfbid123')).toBe(true);
+  expect(isSocialCommentCapturePage('https://www.facebook.com/')).toBe(false);
+  expect(isSocialCommentCapturePage('https://www.facebook.com/EspirituChicano')).toBe(false);
   expect(getSocialCommentPlatform('https://youtu.be/video')).toBe('youtube');
   expect(getSocialCommentPlatform('https://old.reddit.com/r/example')).toBe('reddit');
   expect(getSocialCommentPlatform('https://www.tiktok.com/@user/video/1')).toBe('tiktok');

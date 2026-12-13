@@ -32,6 +32,7 @@ interface TestPortMessage {
   action?: string;
   type?: string;
   phase?: string;
+  error?: string;
   stopped?: boolean;
   screenshotsCaptured?: number;
   commentsCaptured?: number;
@@ -350,6 +351,128 @@ test('content script expands a visible comments control before capture', async (
   expect(savedPageInfo?.socialCommentCapture.comments[0]?.text).toBe('Loaded comment');
 });
 
+test(
+  'Facebook capture expands visible comments without changing the viewport scroll',
+  async ({ page }) => {
+    await prepareSocialPage(page, 'https://www.facebook.com/example/posts/fixture');
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.evaluate(() => {
+      document.body.innerHTML = `
+        <style>
+          body { margin: 0; }
+          [data-testid="comment"] { display: block; }
+        </style>
+        <div style="height: 200px"></div>
+        <div data-testid="comment" data-comment-id="first">
+          <div dir="auto">First comment</div>
+          <button id="first-expand">View more comments</button>
+        </div>
+        <div data-testid="comment" data-comment-id="second">
+          <div dir="auto">Second comment</div>
+          <button id="second-expand">View more comments</button>
+        </div>
+        <div style="height: 1600px"></div>
+      `;
+      document.querySelectorAll('button').forEach((button) => {
+        button.addEventListener('click', () => {
+          const comment = document.createElement('div');
+          comment.setAttribute('data-testid', 'comment');
+          comment.innerHTML = '<div dir="auto">Loaded reply</div>';
+          button.parentElement?.append(comment);
+          button.remove();
+          window.scrollTo(0, 900);
+        });
+      });
+      window.scrollTo(0, 200);
+    });
+
+    const response = await page.evaluate(() =>
+      new Promise<CaptureResponse>((resolve) => {
+        window.__socialCommentsMessageHandler(
+          { cmd: 'captureVisibleComments' },
+          {},
+          resolve
+        );
+      })
+    );
+    const result = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      comments: window.__socialCommentsLastMessage?.pageInfo?.socialCommentCapture.comments,
+    }));
+
+    expect(response).toMatchObject({
+      completed: true,
+      platform: 'facebook',
+      expandedControlCount: 2,
+      expansionLimitReached: false,
+    });
+    expect(result.scrollY).toBe(200);
+    expect(result.comments?.filter((comment) => comment.text === 'Loaded reply')).toHaveLength(2);
+  }
+);
+
+test('Facebook capture recognizes an open post dialog with comments', async ({ page }) => {
+  await prepareSocialPage(page, 'https://www.facebook.com/');
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <div role="dialog">
+        <div data-testid="comment" data-comment-id="dialog-comment">
+          <div dir="auto">Comment in open post</div>
+        </div>
+      </div>
+    `;
+  });
+
+  const response = await page.evaluate(() =>
+    new Promise<CaptureResponse>((resolve) => {
+      window.__socialCommentsMessageHandler(
+        { cmd: 'captureVisibleComments' },
+        {},
+        resolve
+      );
+    })
+  );
+
+  expect(response).toMatchObject({
+    completed: true,
+    commentsCaptured: 1,
+    platform: 'facebook',
+  });
+});
+
+test('Facebook capture excludes comments clipped by a nested comments panel', async ({ page }) => {
+  await prepareSocialPage(page, 'https://www.facebook.com/example/posts/fixture');
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <main style="height: 100px; width: 400px; overflow-y: auto">
+        <div data-testid="comment" data-comment-id="visible">
+          <div dir="auto">Visible comment</div>
+        </div>
+        <div style="height: 200px"></div>
+        <div data-testid="comment" data-comment-id="clipped">
+          <div dir="auto">Clipped comment</div>
+        </div>
+      </main>
+    `;
+  });
+
+  const response = await page.evaluate(() =>
+    new Promise<CaptureResponse>((resolve) => {
+      window.__socialCommentsMessageHandler(
+        { cmd: 'captureVisibleComments' },
+        {},
+        resolve
+      );
+    })
+  );
+  const comments = await page.evaluate(
+    () => window.__socialCommentsLastMessage?.pageInfo?.socialCommentCapture.comments
+  );
+
+  expect(response.commentsCaptured).toBe(1);
+  expect(comments?.map((comment) => comment.text)).toEqual(['Visible comment']);
+});
+
 test('content script expands Reddit controls labeled more replies', async ({ page }) => {
   await prepareSocialPage(
     page,
@@ -431,7 +554,9 @@ test('capture session saves a screenshot for each viewport until the page ends',
           },
         },
         postMessage: (message) => {
-          if (message.type === 'complete') resolve(message);
+          if (message.type === 'complete' || message.type === 'error') {
+            resolve(message);
+          }
         },
         disconnect: () => disconnect?.(),
       };
@@ -452,6 +577,155 @@ test('capture session saves a screenshot for each viewport until the page ends',
   expect(savedCaptures.map((capture) => capture.pageInfo.sequence)).toEqual(
     savedCaptures.map((_capture, index) => index)
   );
+});
+
+test('Facebook capture scrolls the modal container and expands visible replies', async ({ page }) => {
+  await prepareSocialPage(page, 'https://www.facebook.com/example/posts/fixture');
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.evaluate(() => {
+    document.documentElement.style.cssText = 'height: 100%; overflow: hidden';
+    document.body.style.cssText = 'height: 100%; margin: 0; overflow: hidden';
+    document.body.innerHTML = `
+      <div
+        id="outside-scroll"
+        data-visualcompletion="ignore"
+        data-thumb="1"
+        style="position: fixed; right: 0; top: 0; height: 100px; width: 100px; overflow-y: hidden"
+      >
+        <div style="height: 3000px"></div>
+      </div>
+      <section role="dialog">
+        <main id="modal-scroll" style="height: 500px; width: 600px; overflow-y: auto">
+          <div
+            id="comments"
+            data-visualcompletion="ignore"
+            data-thumb="1"
+            style="height: 500px; width: 600px; overflow-y: hidden"
+          >
+            <div data-testid="comment" data-comment-id="first">
+              <div dir="auto">First Facebook comment</div>
+              <button id="expand">View more replies</button>
+            </div>
+            <div style="height: 1000px"></div>
+          </div>
+          <div style="height: 1000px"></div>
+          <div data-testid="comment" data-comment-id="last">
+            <div dir="auto">Last Facebook comment</div>
+          </div>
+        </main>
+      </section>
+    `;
+    document.querySelector('#expand')?.addEventListener('click', (event) => {
+      const button = event.currentTarget as HTMLButtonElement;
+      const reply = document.createElement('div');
+      reply.setAttribute('data-testid', 'comment');
+      reply.innerHTML = '<div dir="auto">Loaded Facebook reply</div>';
+      button.parentElement?.append(reply);
+      button.remove();
+    });
+  });
+  expect(
+    await page.evaluate(() => {
+      const outside = document.querySelector<HTMLElement>('#outside-scroll');
+      const comments = document.querySelector<HTMLElement>('#comments');
+      return (outside?.scrollHeight ?? 0) > (comments?.scrollHeight ?? 0);
+    })
+  ).toBe(true);
+
+  const result = await page.evaluate(
+    () =>
+      new Promise<TestPortMessage>((resolve) => {
+        let receiveMessage: ((message: TestPortMessage) => void) | undefined;
+        const port: TestPort = {
+          name: 'captureVisibleCommentsPort',
+          onMessage: {
+            addListener: (listener) => {
+              receiveMessage = listener;
+            },
+          },
+          onDisconnect: {
+            addListener: () => undefined,
+          },
+          postMessage: (message) => {
+            if (message.type === 'complete') resolve(message);
+          },
+          disconnect: () => undefined,
+        };
+
+        window.__socialCommentsConnectHandler(port);
+        receiveMessage?.({ action: 'start' });
+      })
+  );
+  const { captures, scrollTop } = await page.evaluate(() => ({
+    captures: window.__socialCommentsSavedCaptures.filter(
+      (message) => message.cmd === 'captureVisibleTab'
+    ),
+    scrollTop: document.querySelector<HTMLElement>('#comments')?.scrollTop ?? 0,
+  }));
+  const capturedComments = captures.flatMap(
+    (capture) => capture.pageInfo?.socialCommentCapture.comments ?? []
+  );
+
+  expect(result.screenshotsCaptured).toBeGreaterThan(1);
+  expect(captures).toHaveLength(result.screenshotsCaptured ?? 0);
+  expect(capturedComments.some((comment) => comment.text === 'Loaded Facebook reply')).toBe(true);
+  expect(capturedComments.some((comment) => comment.text === 'Last Facebook comment')).toBe(true);
+  expect(scrollTop).toBe(0);
+  expect(
+    await page.evaluate(
+      () => document.querySelector<HTMLElement>('#modal-scroll')?.scrollTop ?? 0
+    )
+  ).toBeGreaterThan(0);
+  expect(
+    await page.evaluate(
+      () => document.querySelector<HTMLElement>('#outside-scroll')?.scrollTop ?? 0
+    )
+  ).toBe(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('Facebook capture does not save a reel viewport without comments', async ({ page }) => {
+  await prepareSocialPage(page, 'https://www.facebook.com/reel/fixture');
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div>Reel with no loaded comments</div>';
+  });
+
+  const result = await page.evaluate(
+    () =>
+      new Promise<TestPortMessage>((resolve) => {
+        let receiveMessage: ((message: TestPortMessage) => void) | undefined;
+        const port: TestPort = {
+          name: 'captureVisibleCommentsPort',
+          onMessage: {
+            addListener: (listener) => {
+              receiveMessage = listener;
+            },
+          },
+          onDisconnect: {
+            addListener: () => undefined,
+          },
+          postMessage: (message) => {
+            if (message.type === 'complete' || message.type === 'error') {
+              resolve(message);
+            }
+          },
+          disconnect: () => undefined,
+        };
+
+        window.__socialCommentsConnectHandler(port);
+        receiveMessage?.({ action: 'start' });
+      })
+  );
+  const captureCount = await page.evaluate(
+    () =>
+      window.__socialCommentsSavedCaptures.filter(
+        (message) => message.cmd === 'captureVisibleTab'
+      ).length
+  );
+
+  expect(result.type).toBe('error');
+  expect(result.error).toBe('No comments were found on this Facebook post or reel.');
+  expect(captureCount).toBe(0);
 });
 
 test('capture session stops after the current viewport when requested', async ({ page }) => {

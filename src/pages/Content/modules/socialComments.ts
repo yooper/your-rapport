@@ -7,6 +7,7 @@ import {
   getSocialCommentPlatform,
   isSocialCommentCapturePage,
 } from './socialCommentPlatforms';
+import { getScrollElement, isScrollable } from './scrolling';
 
 type PlatformAdapter = {
   platform: SocialCommentPlatform;
@@ -117,6 +118,8 @@ const MAX_EXPANSION_DURATION_MS = 30_000;
 const EXPANSION_SETTLE_DELAY_MS = 650;
 const DOM_QUIET_DELAY_MS = 350;
 const MAX_EXPANSION_WAIT_MS = 1_500;
+const generatedCommentIds = new WeakMap<Element, string>();
+let nextGeneratedCommentId = 0;
 
 export interface SocialCommentExpansionResult {
   platform: SocialCommentPlatform | null;
@@ -127,12 +130,38 @@ export interface SocialCommentExpansionResult {
 function isInViewport(element: Element): boolean {
   const rect = element.getBoundingClientRect();
   const view = element.ownerDocument.defaultView;
-  return rect.width > 0 &&
+  if (!(rect.width > 0 &&
     rect.height > 0 &&
     rect.bottom > 0 &&
     rect.right > 0 &&
     rect.top < (view?.innerHeight ?? 0) &&
-    rect.left < (view?.innerWidth ?? 0);
+    rect.left < (view?.innerWidth ?? 0))) {
+    return false;
+  }
+  if (!view) return false;
+
+  let ancestor = getComposedParent(element);
+  while (ancestor) {
+    const style = view.getComputedStyle(ancestor);
+    const ancestorRect = ancestor.getBoundingClientRect();
+    const clipsX = ['auto', 'scroll', 'hidden', 'clip', 'overlay'].includes(
+      style.overflowX
+    );
+    const clipsY = ['auto', 'scroll', 'hidden', 'clip', 'overlay'].includes(
+      style.overflowY
+    );
+    if (
+      (clipsX &&
+        (rect.right <= ancestorRect.left || rect.left >= ancestorRect.right)) ||
+      (clipsY &&
+        (rect.bottom <= ancestorRect.top || rect.top >= ancestorRect.bottom))
+    ) {
+      return false;
+    }
+    ancestor = getComposedParent(ancestor);
+  }
+
+  return true;
 }
 
 function normalizeText(value: string | null | undefined): string {
@@ -199,6 +228,25 @@ function getControlLabel(element: Element): string {
   const ariaLabel = element.getAttribute('aria-label');
   const title = element.getAttribute('title');
   return normalizeText(ariaLabel || title || element.textContent);
+}
+
+export function isSocialCommentCaptureTarget(url: string): boolean {
+  const platform = getSocialCommentPlatform(url);
+  if (!platform) return false;
+  if (platform !== 'facebook' || isSocialCommentCapturePage(url)) {
+    return isSocialCommentCapturePage(url);
+  }
+
+  const adapter = platformAdapters.facebook;
+  return queryAllDeep(document, '[role="dialog"], [aria-modal="true"]').some(
+    (dialog) =>
+      queryAllDeep(dialog, adapter.commentSelector).some((comment) =>
+        Boolean(getText(comment, adapter.textSelector))
+      ) ||
+      queryAllDeep(dialog, adapter.expandSelector).some((control) =>
+        adapter.expandPattern.test(getControlLabel(control))
+      )
+  );
 }
 
 function isDisabled(element: Element): boolean {
@@ -278,12 +326,11 @@ export async function expandVisibleSocialComments(
   if (!platform) {
     return { platform: null, expandedControlCount: 0, expansionLimitReached: false };
   }
-
-  const adapter = platformAdapters[platform];
-  const pageUrl = new URL(url);
-  if (platform === 'x' && !/\/status\/[^/]+/.test(pageUrl.pathname)) {
+  if (!isSocialCommentCaptureTarget(url)) {
     return { platform, expandedControlCount: 0, expansionLimitReached: false };
   }
+
+  const adapter = platformAdapters[platform];
 
   const startTime = Date.now();
   const expandedControls = new Set<string>();
@@ -311,10 +358,45 @@ export async function expandVisibleSocialComments(
     if (!view || !(control instanceof view.HTMLElement)) {
       break;
     }
+    const scrollPositions = new Map<
+      HTMLElement,
+      { left: number; top: number }
+    >();
+    if (platform === 'facebook') {
+      const scrollElement = getScrollElement(null, true);
+      scrollPositions.set(scrollElement, {
+        left: scrollElement.scrollLeft,
+        top: scrollElement.scrollTop,
+      });
+
+      let ancestor: Element | null = control;
+      while (ancestor) {
+        if (
+          ancestor instanceof view.HTMLElement &&
+          isScrollable(ancestor) &&
+          !scrollPositions.has(ancestor)
+        ) {
+          scrollPositions.set(ancestor, {
+            left: ancestor.scrollLeft,
+            top: ancestor.scrollTop,
+          });
+        }
+        ancestor = getComposedParent(ancestor);
+      }
+    }
     control.click();
 
     expandedControlCount += 1;
     await waitForExpansion(control);
+    scrollPositions.forEach((position, element) => {
+      if (
+        element.isConnected &&
+        (element.scrollLeft !== position.left ||
+          element.scrollTop !== position.top)
+      ) {
+        element.scrollTo(position.left, position.top);
+      }
+    });
   }
 
   if (
@@ -351,10 +433,19 @@ function getText(element: Element, selector: string): string {
 }
 
 function getElementId(element: Element, adapter: PlatformAdapter, postUrl: string): string {
-  return element.getAttribute('data-commentid') ||
+  const declaredId = element.getAttribute('data-commentid') ||
     element.getAttribute('data-comment-id') ||
-    element.getAttribute('id') ||
-    stableId(`${adapter.platform}|${postUrl}|${getText(element, adapter.textSelector)}`);
+    element.getAttribute('id');
+  if (declaredId) return declaredId;
+
+  const existingId = generatedCommentIds.get(element);
+  if (existingId) return existingId;
+
+  const generatedId = stableId(
+    `${adapter.platform}|${postUrl}|${getText(element, adapter.textSelector)}|${++nextGeneratedCommentId}`
+  );
+  generatedCommentIds.set(element, generatedId);
+  return generatedId;
 }
 
 function extractComment(
@@ -420,7 +511,7 @@ export function captureVisibleSocialComments(
   includeEmpty = false
 ): SocialCommentCapture | null {
   const platform = getSocialCommentPlatform(url);
-  if (!platform || !isSocialCommentCapturePage(url)) return null;
+  if (!platform || !isSocialCommentCaptureTarget(url)) return null;
 
   const adapter = platformAdapters[platform];
   const visibleComments = Array.from(

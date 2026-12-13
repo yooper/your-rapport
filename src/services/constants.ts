@@ -43,6 +43,7 @@ export const CAPTURE_VISIBLE_TAB = 'captureVisibleTab' as const;
 export const CAPTURE_VISIBLE_COMMENTS = 'captureVisibleComments' as const;
 export const CAPTURE_VISIBLE_COMMENTS_PORT = 'captureVisibleCommentsPort' as const;
 export const START_SOCIAL_COMMENT_CAPTURE = 'startSocialCommentCapture' as const;
+export const PING_CONTENT_SCRIPT = 'pingContentScript' as const;
 export const STOP_CAPTURE_SESSION = 'stopCaptureSession' as const;
 export const GET_JOB_QUEUE_SNAPSHOT = 'getJobQueueSnapshot' as const;
 export const JOB_QUEUE_VIEW = 'job_queue' as const;
@@ -69,6 +70,7 @@ export type CommandName =
   | typeof CAPTURE_VISIBLE_TAB
   | typeof CAPTURE_VISIBLE_COMMENTS
   | typeof START_SOCIAL_COMMENT_CAPTURE
+  | typeof PING_CONTENT_SCRIPT
   | typeof STOP_CAPTURE_SESSION
   | typeof GET_JOB_QUEUE_SNAPSHOT
   | typeof ENQUEUE_BULK_AUTOMATION_URL
